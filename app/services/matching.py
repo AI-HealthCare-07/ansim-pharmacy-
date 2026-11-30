@@ -2,6 +2,14 @@
 
 세 갈래 규칙(11/26 결정 Q2 C):
   ① 보험코드(EDI)가 하나의 약과 일치하고 OCR 이름과 어느 정도 닮았으면 -> confirmed_by='AUTO'
+  ①-2 (2026-11-30 추가) 처방전 이름을 정규화(fn_norm_drug_name: 공백·괄호 제거, 단위 통일)했을 때
+       현재 유통 품목 하나의 정규화 이름과 "정확히 같으면" -> confirmed_by='AUTO'. 유사도가 아니라 동일 여부만 본다.
+       같은 이름의 품목이 둘 이상이면(제조사 다름 등) 자동 확인하지 않는다. 손글씨·흐린 글자는 이름이 달라져 여기서 빠진다.
+  ①-3 (2026-11-30 추가) 처방전 이름 끝의 용량(예: 100mg)을 뗀 기본 이름이 공식 품목명과 정확히 같고,
+       그 공식 이름에 숫자(용량)가 없으며, 해당 품목이 하나뿐이면 -> confirmed_by='AUTO'.
+       이때 처방전의 용량은 품목명으로 검증하지 못한다(후보에 strength_unchecked=true로 남긴다).
+  ①-4 (2026-11-30 추가) 용량 바로 앞의 제형 표기(정·캡슐)만 다르고 이름·용량이 같으면(예: 처방전 노바스크5mg,
+       공식 노바스크정5밀리그람) 하나로 특정될 때 -> confirmed_by='AUTO'. 제형 표기가 둘 중 한쪽에만 있을 때만 허용한다.
   ② 이름 검색 1등이 0.7 이상이고 2등과 0.15 이상 차이 나면 -> 1등만 미리 선택(confirmed_by는 비움)
   ③ 그 밖 -> 미리 선택 없이 후보(최대 3개)만 둔다. 사용자가 고르거나 "잘 모르겠어요"(UNKNOWN)
 
@@ -37,6 +45,39 @@ SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name 
  ORDER BY s.score DESC, length(m.item_name)
 """
 
+SQL_NAME_EXACT = f"""
+SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name AS ingredient,
+       {_HAS_CODE} AS has_ingr_code
+  FROM medicines m
+ WHERE fn_norm_drug_name(m.item_name) = fn_norm_drug_name($1)
+   AND EXISTS (SELECT 1 FROM v_active_medicines a WHERE a.item_seq = m.item_seq)
+ LIMIT 3
+"""
+
+SQL_NAME_BASE = f"""
+SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name AS ingredient,
+       {_HAS_CODE} AS has_ingr_code
+  FROM medicines m
+ WHERE fn_norm_drug_name(m.item_name) = regexp_replace(fn_norm_drug_name($1), '[0-9]+(\\.[0-9]+)?(mg|mcg|g|ml|iu)?$', '')
+   AND fn_norm_drug_name(m.item_name) !~ '[0-9]'
+   AND length(fn_norm_drug_name(m.item_name)) >= 2
+   AND fn_norm_drug_name($1) ~ '[0-9]+(\\.[0-9]+)?(mg|mcg|g|ml|iu)?$'
+   AND EXISTS (SELECT 1 FROM v_active_medicines a WHERE a.item_seq = m.item_seq)
+ LIMIT 3
+"""
+
+SQL_NAME_FORM = f"""
+SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name AS ingredient,
+       {_HAS_CODE} AS has_ingr_code
+  FROM medicines m
+ WHERE m.item_name LIKE left($1, 2) || '%'
+   AND regexp_replace(fn_norm_drug_name(m.item_name), '(캡슐|정)(?=[0-9])', '') =
+       regexp_replace(fn_norm_drug_name($1), '(캡슐|정)(?=[0-9])', '')
+   AND fn_norm_drug_name($1) ~ '[0-9]'
+   AND EXISTS (SELECT 1 FROM v_active_medicines a WHERE a.item_seq = m.item_seq)
+ LIMIT 3
+"""
+
 SQL_INSERT_ITEM = """
 INSERT INTO document_items (document_id, line_no, raw_drug_name, raw_edi_code, drug_name, edi_code,
     dose_per_time, dose_unit, times_per_day, total_days, timing_text,
@@ -70,6 +111,28 @@ async def match_one(conn, drug: dict) -> dict:
         c = _cand(edi_rows[0], 1.0, edi_match=True)
         return {"matched_item_seq": c["item_seq"], "match_method": "EDI_EXACT", "match_score": 1.0,
                 "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
+
+    if len(name) >= 2:
+        exact = await conn.execute_query_dict(SQL_NAME_EXACT, [name])
+        if len(exact) == 1:  # 이름이 공식 품목명과 정확히 같고 후보가 하나뿐일 때만
+            c = _cand(exact[0], 1.0)
+            # match_method 제약(EDI_EXACT/NAME_TRGM/USER_SELECTED/NONE) 때문에 NAME_TRGM을 쓰고, 점수 1.0과 AUTO로 구분한다
+            return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
+                    "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
+
+        base = await conn.execute_query_dict(SQL_NAME_BASE, [name])
+        if len(base) == 1:
+            c = _cand(base[0], 1.0)
+            c["strength_unchecked"] = True  # 처방전 용량은 품목명으로 검증하지 못했다
+            return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
+                    "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
+
+        form = await conn.execute_query_dict(SQL_NAME_FORM, [name])
+        if len(form) == 1:
+            c = _cand(form[0], 1.0)
+            c["form_unchecked"] = True  # 제형 표기(정/캡슐)가 처방전과 공식 이름 중 한쪽에만 있다
+            return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
+                    "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
 
     by_seq: dict[str, dict] = {}
     for r in edi_rows:  # 같은 보험코드에 품목이 여럿이거나 이름이 너무 다르면 자동 확인하지 않고 후보로만 둔다

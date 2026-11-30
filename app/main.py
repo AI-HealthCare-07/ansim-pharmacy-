@@ -1,6 +1,8 @@
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import ORJSONResponse, JSONResponse
+from pathlib import Path
+
+from fastapi.responses import FileResponse, ORJSONResponse, JSONResponse
 
 from app.apis.v1 import v1_routers
 from app.core.db.databases import initialize_tortoise
@@ -11,6 +13,12 @@ app = FastAPI(
 initialize_tortoise(app)
 
 app.include_router(v1_routers)
+
+
+@app.get("/app", include_in_schema=False)
+async def review_page():
+    """확인·수정 화면(시연용 한 장)."""
+    return FileResponse(Path(__file__).parent / "static" / "review.html")
 
 
 @app.exception_handler(RequestValidationError)

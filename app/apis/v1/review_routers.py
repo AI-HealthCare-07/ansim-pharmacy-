@@ -20,7 +20,9 @@ from tortoise.transactions import in_transaction
 
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services.documents import UPLOAD_ROOT
+from app.services.ingredient_status import decide, describe_dur_direct, describe_kind
 from app.services.matching import SQL_NAME, SQL_SELECT_ITEMS
+from app.services.reread import find_by_reread
 
 review_router = APIRouter(prefix="/documents", tags=["documents-review"])
 drug_router = APIRouter(prefix="/drugs", tags=["drugs"])
@@ -43,6 +45,41 @@ def _load_json(v):
     return json.loads(v) if isinstance(v, str) else v
 
 
+SQL_STATUS_INPUTS = "SELECT * FROM fn_medicine_status_inputs($1::text)"
+
+
+async def medicine_status(conn, item_seq: str) -> dict | None:
+    """선택된 약 한 개의 성분 상태·전문/일반·품목 직접 항목 문구(판정은 ingredient_status.decide)."""
+    rows = await conn.execute_query_dict(SQL_STATUS_INPUTS, [item_seq])
+    if not rows:
+        return None
+    r = rows[0]
+    st = decide(
+        has_hira_code=bool(r["has_hira_code"]),
+        permit_ingredient_count=int(r["permit_m_count"] or 0),
+        linked_ingredient_count=int(r["rule_linked_codes"] or 0),
+        has_permit_text=bool(r["has_permit_text"]),
+        has_age=False, has_pregnancy_info=False,  # 연령·임신 규칙은 이 화면에서 쓰지 않아 끈다
+        dur_direct_types=list(r["dur_direct_types"] or []),
+        has_std_code=bool(r["std_generic_codes"]),
+    )
+    return {
+        "ingredient_state": st.ingredient.value, "link": st.dur_link.value,
+        "coverage_note": _user_words(st.coverage_note), "dur_note": _user_words(st.dur_note),
+        "kind_note": _user_words(describe_kind(r["kind"], r["kind_source"])),
+        "direct_note": _user_words(describe_dur_direct(list(r["dur_direct_types"] or []),
+                                                       list(r["dur_types_no_code"] or []))),
+        "cancel_name": r["cancel_name"],
+        # 화면용 짧은 값(문구는 화면에서 조립한다)
+        "kind": r["kind"], "direct_types": list(r["dur_direct_types"] or []),
+    }
+
+
+def _user_words(text: str) -> str:
+    """사용자 화면에는 'DUR'을 쓰지 않는다(D-23)."""
+    return text.replace("DUR 공공 자료", "나에게 맞춘 의약품 정보 자료").replace("DUR 항목", "주의 항목").replace("DUR", "의약품 정보")
+
+
 # ---------------------------------------------------------------- D3
 @review_router.get("/{document_id}/items")
 async def list_items(document_id: uuid.UUID):
@@ -57,6 +94,8 @@ async def list_items(document_id: uuid.UUID):
         sel = next((c for c in it["match_candidates"] if c["item_seq"] == it["matched_item_seq"]), None)
         it["has_ingr_code"] = sel["has_ingr_code"] if sel else None
         it["ingredient"] = sel["ingredient"] if sel else None
+        # 선택(또는 미리 선택)된 약이 있을 때만 상태를 붙인다. 없으면 None(화면은 "확인할 수 없어요").
+        it["status"] = await medicine_status(conn, it["matched_item_seq"]) if it["matched_item_seq"] else None
     undecided = sum(1 for it in items if it["confirmed_by"] is None)
     return {
         "document_id": str(document_id), "status": doc["status"], "visit_date": doc["visit_date"],
@@ -127,6 +166,49 @@ async def patch_item(document_id: uuid.UUID, item_id: int, body: ItemPatch):
     item["match_candidates"] = _load_json(item["match_candidates"]) or []
     return {"document_id": str(document_id), "item": item,
             "undecided": sum(1 for it in items if it["confirmed_by"] is None)}
+
+
+# ---------------------------------------------------------------- D4-2 (다시 읽기)
+@review_router.post("/{document_id}/items/{item_id}/reread")
+async def reread_item(document_id: uuid.UUID, item_id: int):
+    """[잘 모르겠어요] 전에 같은 사진을 한 번 더 읽어 본다. 자동 확인 규칙으로 찾으면 AUTO로 확정한다(2026-11-30 결정)."""
+    import asyncio
+    from app.services.ocr import get_engine
+
+    conn = connections.get("default")
+    doc = await _get_doc(conn, document_id, DEMO_USER_ID)
+    if doc is None:
+        return _err(404, "NOT_FOUND", "문서를 찾을 수 없어요.")
+    if doc["status"] not in EDITABLE:
+        return _err(409, "NOT_EDITABLE", "확정한 문서는 고칠 수 없어요.")
+    path = Path(doc["storage_path"]) if doc["storage_path"] else None
+    if path is None or not path.exists():
+        return {"found": False, "reason": "NO_PHOTO"}
+    rows = await conn.execute_query_dict(
+        "SELECT drug_name, confirmed_by FROM document_items WHERE item_id = $1 AND document_id = $2",
+        [item_id, document_id])
+    if not rows:
+        return _err(404, "ITEM_NOT_FOUND", "약 줄을 찾을 수 없어요.")
+    if rows[0]["confirmed_by"] is not None:
+        return {"found": False, "reason": "ALREADY_DECIDED"}
+
+    def _read():
+        out: list[str] = []
+        for use_cls in (False, True):
+            r = get_engine(use_cls)(str(path))
+            out += list(r.txts or [])
+        return out
+
+    lines = await asyncio.to_thread(_read)
+    hit = await find_by_reread(conn, rows[0]["drug_name"], lines)
+    if hit is None:
+        return {"found": False, "reason": "NOT_FOUND"}
+    await conn.execute_query_dict(
+        "UPDATE document_items SET matched_item_seq = $3::item_seq_t, match_method = 'NAME_TRGM',"
+        " match_score = 1, match_candidates = $4::jsonb, needs_review = false, confirmed_by = 'AUTO'"
+        " WHERE item_id = $1 AND document_id = $2",
+        [item_id, document_id, hit["matched_item_seq"], json.dumps(hit["candidates"], ensure_ascii=False)])
+    return {"found": True, "read_name": hit["read_name"], "matched_item_seq": hit["matched_item_seq"]}
 
 
 # ---------------------------------------------------------------- R1

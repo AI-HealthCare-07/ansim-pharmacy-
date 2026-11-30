@@ -17,7 +17,7 @@ M코드→규칙 코드 교차표는 M코드 10개뿐(DUR 파일 1개, 28,300행
 
 ## 남은 경로
 1. DUR 병용금기 행은 품목(ITEM_SEQ) 단위라 주성분코드 없이도 품목기준코드로 직접 연결된다(현재 717건). 수집 완료 후 코드 없는 약 중 몇 건이 직접 잡히는지 측정.
-2. 허가 상세 ETC_OTC_CODE(9,987건 전부 있음)로 전문/일반 구분 보완 가능(적재 스크립트 확장 검토).
+2. (11/30 정정) `ETC_OTC_CODE`는 허가 상세가 아니라 ④ DUR 품목 API(getDurPrdlstInfoList03)의 필드다(scripts/ingest_data_go_kr.py upsert_dur_batch). 전문/일반 구분은 허가 목록 API의 `SPCLTY_PBLC`(공식 정의 "전문/일반구분", data.go.kr 15095677 응답 모델 확인)가 `medicines.spclty_pblc`에 이미 들어 있어 이 값으로 충분하다. 결과: 전체 46,305품목 모두 구분 값 확보(fn_medicine_status_inputs.kind). 근거: docs/review/decision_261130_ingredient_code_correction.md 와 별도로 일지 11/30 참조.
 3. 교차표 확대: DUR 병용금기 완료 후 M코드-주성분코드 쌍 재측정.
 4. 근거 없는 약은 "확인할 수 없어요"(이름 유사도·추정 금지).
 

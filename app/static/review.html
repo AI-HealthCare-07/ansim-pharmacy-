@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>안심약국 · 약 확인</title>
+<style>
+:root{--bg:#FDFBF7;--mint:#D2F2E8;--ink:#2C3E50;--main:#55C1B8;--mainink:#1F2D2B;--warn:#FF8A65;--line:#e4e0d8}
+@media(prefers-color-scheme:dark){:root{--bg:#1c2428;--mint:#24433c;--ink:#e8eef0;--line:#3a464b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Apple SD Gothic Neo",sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:0}
+.card{background:var(--mint);border-radius:14px;padding:14px;margin:12px 0}
+.card.warn{border-left:6px solid var(--warn)}
+.btn{background:var(--main);color:var(--mainink);border:0;border-radius:10px;padding:10px 16px;font-size:16px;font-weight:600;cursor:pointer;margin:4px 4px 4px 0}
+.btn.sub{background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:400}
+.btn[disabled]{opacity:.5;cursor:default}
+.note{font-size:14px;opacity:.85}.tag{display:inline-block;background:var(--bg);border-radius:8px;padding:1px 8px;font-size:13px;margin-right:4px}
+.warnbox{background:#FFE6DD;color:#3b1d12;border-radius:8px;padding:6px 10px;font-size:14px;margin-top:6px}
+label{display:block;margin:6px 0}input[type=text]{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;font-size:16px;background:var(--bg);color:var(--ink)}
+.cand{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px;margin:6px 0;cursor:pointer}
+.cand.on{outline:3px solid var(--main)}details>summary{cursor:pointer;font-weight:600}details.more>summary{font-weight:400}
+.hide{display:none}
+</style></head><body><main>
+<h1>처방전 약 확인</h1>
+<p class="note">약사법에 따라 최종 확인은 약사가 해요. 이 화면은 연구·시연용이며 가상 처방전만 올려 주세요.</p>
+
+<section id="up" class="card">
+  <label>문서 종류 <select id="dt"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option></select></label>
+  <input type="file" id="file" accept="image/*,application/pdf">
+  <label><input type="checkbox" id="c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
+  <label><input type="checkbox" id="c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
+  <button class="btn" id="go" disabled>글자 읽기 시작</button>
+  <div id="msg" class="note"></div>
+</section>
+
+<section id="rv" class="hide">
+  <div id="dx" class="note"></div>
+  <div id="bulk"></div>
+  <div id="list"></div>
+  <button class="btn" id="done" disabled>확인 완료</button>
+  <div id="sum" class="note"></div>
+  <p class="note">이 화면은 참고용이에요. 복용 전에는 약사에게 확인해 주세요.</p>
+</section>
+
+<script>
+const API="/api/v1";let DOC=null;let TIMING="";const RETRIED=new Set();
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const msg=t=>$("#msg").textContent=t;
+async function j(url,opt){const r=await fetch(url,opt);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||("오류 "+r.status));return b}
+function ready(){$("#go").disabled=!($("#file").files.length&&$("#c1").checked&&$("#c2").checked)}
+["#file","#c1","#c2"].forEach(s=>$(s).addEventListener("change",ready));
+
+$("#go").onclick=async()=>{
+  try{
+    $("#go").disabled=true;msg("올리는 중…");const t0=performance.now();
+    const f=new FormData();f.append("file",$("#file").files[0]);f.append("doc_type",$("#dt").value);
+    f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
+    const u=await j(API+"/documents",{method:"POST",body:f});DOC=u.document_id;const t1=performance.now();
+    msg("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
+    await j(API+`/documents/${DOC}/structure`,{method:"POST"});const t2=performance.now();
+    TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1)/1000).toFixed(1)}초`;
+    await load();
+  }catch(e){msg(e.message);$("#go").disabled=false}
+};
+
+async function load(){
+  const d=await j(API+`/documents/${DOC}/items`);
+  $("#up").classList.add("hide");$("#rv").classList.remove("hide");
+  $("#dx").textContent=$("#dt").value==="MED_BAG"?"":(d.diagnoses||[]).length?"상병: "+d.diagnoses.map(x=>`${x.kcd_code||""} ${x.name||""}`).join(", "):"";
+  const L=$("#list");L.innerHTML="";
+  d.items.forEach(it=>L.appendChild(card(it)));
+  const pre=d.items.filter(it=>it.confirmed_by===null&&it.matched_item_seq);
+  $("#bulk").innerHTML=pre.length?`<div class="card"><b>미리 골라 둔 약 ${pre.length}개</b><div class="note">이름과 코드로 가장 가까운 약을 골라 두었어요. 아래에서 확인한 뒤 맞으면 누르세요.</div><button class="btn" id="all">모두 맞아요</button></div>`:"";
+  if(pre.length)$("#all").onclick=async()=>{try{for(const it of pre)await j(API+`/documents/${DOC}/items/${it.item_id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({matched_item_seq:it.matched_item_seq})});await load()}catch(e){alert(e.message)}};
+  const s=d.summary;$("#sum").textContent=`전체 ${s.total}개 · 확인 필요 ${s.undecided}개`+TIMING;
+  $("#done").disabled=s.undecided>0;
+}
+
+function statusHtml(it){
+  const s=it.status;
+  if(!s)return `<div class="note">성분과 주의 정보를 확인할 수 없어요.</div>`;
+  const chips=[];
+  if(s.kind)chips.push(`<span class="tag">${esc(s.kind)}</span>`);
+  (s.direct_types||[]).forEach(t=>chips.push(`<span class="tag">${esc(t)}</span>`));
+  let h=chips.length?`<div>${chips.join("")}</div>`:"";
+  if(s.link==="NONE")h+=`<div class="note">성분 단위 주의 정보는 확인하지 못했어요.</div>`;
+  // 출처·급여 안내는 접어 둔다(내부 용어는 여기에만)
+  h+=`<details class="more"><summary class="note">자세히</summary><div class="note">${esc(s.kind_note)}</div><div class="note">${esc(s.coverage_note)}</div><div class="note">${esc(s.direct_note)}</div></details>`;
+  return h;
+}
+
+function card(it){
+  const needs=it.confirmed_by===null&&!it.matched_item_seq;
+  const el=document.createElement(needs?"div":"details");
+  el.className="card"+(needs?" warn":"");
+  const sel=it.match_candidates.find(c=>c.item_seq===it.matched_item_seq);
+  const name=sel?sel.item_name:"연결 안 됨";
+  const tag=it.confirmed_by===null&&it.matched_item_seq?"미리 선택":it.confirmed_by==="AUTO"?"자동 확인":it.confirmed_by==="USER"?"내가 확인":it.confirmed_by==="UNKNOWN"?"잘 모르겠어요":"확인 필요";
+  const head=`<h2>${esc(it.drug_name)} <span class="tag">${tag}</span></h2>
+    <div class="note">연결된 약: ${esc(name)}${sel&&sel.ingredient?" · 성분: "+esc(sel.ingredient):" · 성분명을 확인할 수 없어요"}</div>`+(sel?"":`<div class="note">${RETRIED.has(it.item_id)?"사진을 다시 읽어 봤지만 ":""}우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요. 약사에게 확인해 주세요.</div>`);
+  const body=`${statusHtml(it)}<div class="note">${it.dose_per_time||""}${it.dose_unit||""} · 하루 ${it.times_per_day||"?"}회 · ${it.total_days||"?"}일</div>`;
+  let cands="";
+  {
+    cands=it.match_candidates.slice(0,3).map(c=>`<div class="cand ${c.item_seq===it.matched_item_seq?"on":""}" data-s="${esc(c.item_seq)}">
+      <b>${esc(c.item_name)}</b><div class="note">${esc(c.entp_name||"")} · 성분: ${esc(c.ingredient||"확인할 수 없어요")}</div></div>`).join("");
+    cands+=`<input type="text" class="q" placeholder="약 이름으로 직접 찾기(2글자 이상)"><div class="res"></div>
+      <button class="btn ok">이 약이 맞아요</button><button class="btn sub unk">잘 모르겠어요</button>`;
+  }
+  if(needs){el.innerHTML=head+body+cands}else{el.innerHTML=`<summary>${head}</summary>${body}${cands}`}
+  let pick=it.matched_item_seq;
+  const patch=async b=>{try{await j(API+`/documents/${DOC}/items/${it.item_id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});await load()}catch(e){alert(e.message)}};
+  el.querySelectorAll(".cand").forEach(c=>c.onclick=()=>{pick=c.dataset.s;el.querySelectorAll(".cand").forEach(x=>x.classList.toggle("on",x===c))});
+  const ok=el.querySelector(".ok");if(ok)ok.onclick=()=>pick?patch({matched_item_seq:pick}):alert("약을 먼저 골라 주세요.");
+  const unk=el.querySelector(".unk");
+  if(unk)unk.onclick=async()=>{
+    unk.disabled=true;unk.textContent="사진을 한 번 더 읽는 중…";
+    try{const r=await j(API+`/documents/${DOC}/items/${it.item_id}/reread`,{method:"POST"});
+      if(r.found){await load();return}
+    }catch(e){}
+    RETRIED.add(it.item_id);
+    patch({unknown:true});};
+  const q=el.querySelector(".q");
+  if(q){let t;q.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{
+    if(q.value.trim().length<2){el.querySelector(".res").innerHTML="";return}
+    try{const r=await j(API+"/drugs/search?q="+encodeURIComponent(q.value.trim()));
+      const rows=(r.items||r.results||r||[]).slice(0,5);
+      el.querySelector(".res").innerHTML=rows.map(c=>`<div class="cand" data-s="${esc(c.item_seq)}"><b>${esc(c.item_name)}</b><div class="note">${esc(c.entp_name||"")}</div></div>`).join("")||'<div class="note">찾지 못했어요.</div>';
+      el.querySelectorAll(".res .cand").forEach(c=>c.onclick=()=>{pick=c.dataset.s;el.querySelectorAll(".cand").forEach(x=>x.classList.toggle("on",x===c))});
+    }catch(e){}},300)}}
+  return el;
+}
+
+$("#done").onclick=async()=>{try{
+  const d=await j(API+`/documents/${DOC}/items`);
+  await j(API+`/documents/${DOC}/confirmation`,{method:"PUT"});
+  $("#list").innerHTML="<h2>확인한 약</h2>"+d.items.map(it=>{
+    const c=it.match_candidates.find(x=>x.item_seq===it.matched_item_seq);
+    return `<div class="card"><b>${esc(it.drug_name)}</b><div class="note">${c?esc(c.item_name)+" · 성분: "+esc(c.ingredient||"확인할 수 없어요"):"잘 모르겠어요로 남겼어요"}</div>${statusHtml(it)}</div>`}).join("");
+  $("#done").classList.add("hide");
+  $("#sum").textContent="확인을 마쳤어요. 올리신 원본 사진과 읽은 글자는 바로 지웠어요. 최종 확인은 약사에게 받아 주세요.";
+}catch(e){alert(e.message)}};
+</script></main></body></html>

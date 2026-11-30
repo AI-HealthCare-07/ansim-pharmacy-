@@ -2,7 +2,7 @@
 medicine_edi_codes 의 비어 있는 주성분코드를 '가장 최근 판'의 정확 일치 값으로 채운다.
 - 기본은 드라이런(DB 쓰기 없음). --apply 로만 기록.
 - 판 선택은 파일 수정시각이 아니라 파일명의 기준일 기준.
-- 값이 비어 있으면 채움. 값이 다르면(과거 주성분코드_동일제형 열이 들어간 행) 이전 값을 ingredient_code_prev 에 보관하고 교정(잠정, 확정 아님).
+- 값이 비어 있으면 채움. 값이 다르면(과거 주성분코드_동일제형 열이 들어간 행) 이전 값을 ingredient_code_prev 에 보관하고 교정(2026-11-30 확정, 근거: docs/review/decision_261130_ingredient_code_correction.md).
 - 사전 필요: 패치 20261127_benefit_list_history.sql, 20261127_benefit_list_history_b.sql. 되돌리기: scripts/revert_benefit_list_fill.sql
 사용: set -a; source .env; set +a; PYTHONPATH=. .venv/bin/python scripts/load_benefit_lists.py [--apply]
 """

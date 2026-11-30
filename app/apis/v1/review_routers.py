@@ -20,6 +20,7 @@ from tortoise.transactions import in_transaction
 
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services.documents import UPLOAD_ROOT
+from app.services.inactive_status import official_status
 from app.services.ingredient_status import decide, describe_dur_direct, describe_kind
 from app.services.matching import SQL_NAME, SQL_SELECT_ITEMS
 from app.services.reread import find_by_reread
@@ -96,6 +97,8 @@ async def list_items(document_id: uuid.UUID):
         it["ingredient"] = sel["ingredient"] if sel else None
         # 선택(또는 미리 선택)된 약이 있을 때만 상태를 붙인다. 없으면 None(화면은 "확인할 수 없어요").
         it["status"] = await medicine_status(conn, it["matched_item_seq"]) if it["matched_item_seq"] else None
+        # 연결된 약이 없을 때만, 공식 허가 목록에서의 상태(만료·취하 등)를 알려 준다. 약을 고르지는 않는다.
+        it["official_status"] = None if it["matched_item_seq"] else await official_status(conn, it["drug_name"])
     undecided = sum(1 for it in items if it["confirmed_by"] is None)
     return {
         "document_id": str(document_id), "status": doc["status"], "visit_date": doc["visit_date"],

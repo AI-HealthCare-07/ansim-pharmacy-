@@ -113,9 +113,9 @@ END $$;
 CREATE OR REPLACE FUNCTION fn_norm_drug_name(p text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT lower(
-           replace(replace(replace(replace(
+           replace(replace(replace(replace(replace(
              regexp_replace(regexp_replace(coalesce(p, ''), '\([^)]*\)', '', 'g'), '\s+', '', 'g'),
-           '밀리그램', 'mg'), '마이크로그램', 'mcg'), '밀리리터', 'ml'), '그램', 'g'))
+           '밀리그램', 'mg'), '밀리그람', 'mg'), '마이크로그램', 'mcg'), '밀리리터', 'ml'), '그램', 'g'))
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -462,6 +462,23 @@ CREATE INDEX IF NOT EXISTS idx_doc_items_review    ON document_items (document_i
 DROP TRIGGER IF EXISTS trg_doc_items_updated_at ON document_items;
 CREATE TRIGGER trg_doc_items_updated_at BEFORE UPDATE ON document_items
   FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+-- 상병코드 사전(심평원 상병마스터). 적재: scripts/load_kcd_codes.py
+CREATE TABLE IF NOT EXISTS kcd_codes (
+  sick_cd       TEXT PRIMARY KEY,          -- 상병기호(소수점 없음)
+  name_ko       TEXT NOT NULL,             -- 한글명(코드당 첫 줄)
+  name_en       TEXT,
+  complete_flag TEXT,                      -- 완전코드구분 원본값
+  main_flag     TEXT,                      -- 주상병사용구분 원본값
+  cdd_class     TEXT,                      -- 법정감염병구분(제1~4급)
+  sex_flag      TEXT,                      -- 성별구분 원본값(의미는 원본 설명서로 확인 필요)
+  max_age       SMALLINT,
+  min_age       SMALLINT,
+  oriental_type TEXT,                      -- 양한방구분
+  source_label  TEXT NOT NULL,             -- 출처 파일명
+  loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE kcd_codes IS '심평원 상병마스터 기반 상병코드 사전. 코드 검증과 이름 표시용이며 진단 근거가 아니다.';
 
 -- DOC-004/005 오타 사전 (사용자 수정값은 후보로만 쌓고, 사람이 승인해야 반영)
 CREATE TABLE IF NOT EXISTS ocr_typo_dictionary (

@@ -1,0 +1,292 @@
+<title>안심약국 기획 대비 현황</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* 레이아웃: 위에서 아래로 읽는 한 장. 요약 → 일정 → 원래 기획 → 변경 → 숫자 → 문제 */
+:root{
+  --bg:#f5f7f8; --surface:#ffffff; --ink:#1c2a2e; --muted:#5b6b70; --line:#d9e1e4;
+  --accent:#0f6b73; --accent-soft:#dcefef;
+  --high:#b3322b; --high-soft:#fbe4e1; --mid:#9a6200; --mid-soft:#fbefd2; --low:#3d6b4a; --low-soft:#e1f0e5;
+  --bar-a:#9fb3b8; --bar-b:#0f6b73;
+  --font:'Noto Sans KR',system-ui,-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1719; --surface:#172225; --ink:#e6eef0; --muted:#98aab0; --line:#2a393d;
+  --accent:#5cc2c9; --accent-soft:#16363a;
+  --high:#ff8d84; --high-soft:#3a1d1b; --mid:#f0b84f; --mid-soft:#392b10; --low:#8fd0a2; --low-soft:#16301f;
+  --bar-a:#566a70; --bar-b:#5cc2c9; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1719; --surface:#172225; --ink:#e6eef0; --muted:#98aab0; --line:#2a393d;
+  --accent:#5cc2c9; --accent-soft:#16363a;
+  --high:#ff8d84; --high-soft:#3a1d1b; --mid:#f0b84f; --mid-soft:#392b10; --low:#8fd0a2; --low-soft:#16301f;
+  --bar-a:#566a70; --bar-b:#5cc2c9; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.65;
+  padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+h2{font-size:18px;margin:0 0 12px;text-wrap:balance}
+h3{font-size:15px;margin:0 0 4px}
+p{margin:0}
+.meta{color:var(--muted);font-size:13px}
+.lead{display:grid;gap:12px;grid-template-columns:1fr}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.box.key{border-color:var(--high);background:var(--high-soft)}
+.label{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.04em;padding:2px 8px;border-radius:4px;margin-right:6px}
+.high{background:var(--high-soft);color:var(--high)} .mid{background:var(--mid-soft);color:var(--mid)} .low{background:var(--low-soft);color:var(--low)}
+.key .label.high{background:var(--surface)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+/* 일정 */
+.tl{min-width:720px;padding:22px 24px 12px}
+.track{position:relative;height:6px;background:var(--line);border-radius:3px;margin:34px 0 62px}
+.done{position:absolute;left:0;top:0;height:6px;width:29.4%;background:var(--accent);border-radius:3px}
+.tick{position:absolute;top:-5px;width:2px;height:16px;background:var(--ink)}
+.tick span{position:absolute;white-space:nowrap;font-size:12px;transform:translateX(-50%);left:1px}
+.tick .up{top:-22px;color:var(--muted)} .tick .dn{top:22px}
+.tick.ms{background:var(--high);height:22px;top:-8px}
+.tick.today{background:var(--accent);height:28px;top:-11px;width:3px}
+.tick.today .up{color:var(--accent);font-weight:700}
+.tick.band{height:6px;top:0;background:var(--mid);opacity:.55}
+.legend{font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap;padding:0 24px 14px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+/* 파이프라인 */
+.flow{display:flex;gap:0;flex-wrap:wrap;margin:6px 0 10px}
+.step{flex:1 1 96px;min-width:96px;text-align:center;padding:10px 6px;border:1px solid var(--line);background:var(--surface);font-size:13px;margin:-1px 0 0 -1px}
+.step small{display:block;color:var(--muted);font-size:11px}
+.step.hit{background:var(--accent-soft);border-color:var(--accent);font-weight:700;position:relative;z-index:1}
+/* 표 */
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted);font-weight:500;letter-spacing:.03em;background:var(--bg)}
+td:first-child{font-weight:700;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.when{font-size:12px;color:var(--muted);display:block;font-weight:400;white-space:normal}
+/* 숫자 */
+.nums{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.bars{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-variant-numeric:tabular-nums}
+.bar{display:flex;align-items:center;gap:8px;font-size:13px}
+.bar i{display:block;height:14px;border-radius:3px;min-width:2px}
+.bar .t{width:62px;color:var(--muted);flex:none}
+.big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.small{font-size:12.5px;color:var(--muted)}
+/* 문제 카드 */
+.issues{display:flex;flex-direction:column;gap:12px}
+.issue{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:grid;gap:8px}
+.issue h3{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.issue dl{margin:0;display:grid;grid-template-columns:72px 1fr;gap:4px 10px;font-size:14px}
+.issue dt{color:var(--muted);font-size:12.5px;padding-top:1px}
+.issue dd{margin:0;min-width:0}
+ul{margin:0;padding-left:18px} li{margin:2px 0}
+@media (max-width:480px){.issue dl{grid-template-columns:1fr}.issue dt{padding-top:6px}}
+@media (prefers-reduced-motion:no-preference){.box,.issue{transition:border-color .15s}}
+</style>
+
+<div class="wrap">
+<header>
+  <h1>안심약국 기획 대비 현황</h1>
+  <p class="meta">2026-11-30 21:15 기준 · 근거: 요구사항 정의서(11/24 수정본), 개발 계획서(11/27), 결정 기록(11/25~11/30), 일지(11/24~11/30), DB·코드 확인 결과</p>
+</header>
+
+<section class="lead" aria-label="요약">
+  <div class="box key">
+    <p><span class="label mid">핵심 문제</span><b>흐름은 처음으로 끝까지 돌지만, 실제 사진으로는 아직 시험하지 못했습니다.</b></p>
+    <p style="margin-top:6px">12/4 초기 모델 시연까지 4일, 12/11 기능 동결까지 11일입니다. 오늘 저녁에 확인·수정 화면(<code>/app</code>)이 생겨 업로드 → 글자 읽기 → 약 연결 → 확인 완료까지 가상 처방전 3건과 복약안내 1건으로 시험했습니다. 남은 위험은 손글씨·기울어진 실제 사진, PDF 파싱, 외부(약사·기관) 확인 답변입니다. 오늘 작업은 3개 커밋으로 로컬에 있고 푸시는 내일입니다.</p>
+  </div>
+  <div class="box">
+    <p><span class="label low">잘 된 점</span>성분 판단을 공식 코드와 법령에만 두는 원칙이 서고(11/27), 교정·채움을 되돌릴 수 있게 남겼으며, 전문/일반 구분 결측이 20,809건에서 0건이 됐습니다(11/30). 자동 확인 규칙은 이름 동일 여부만 보는 방식으로 넓혔고, 가상 처방 300건에서 잘못 확정한 약이 0건이었습니다.</p>
+  </div>
+</section>
+
+<section>
+  <h2>일정에서 지금 위치</h2>
+  <div class="scroll"><div class="tl">
+    <div class="track">
+      <div class="done"></div>
+      <div class="tick" style="left:0%"><span class="up">11/20 시작</span></div>
+      <div class="tick" style="left:14.7%"><span class="up">11/25 기획 검토</span></div>
+      <div class="tick" style="left:20.6%"><span class="dn">11/27 원칙 확정</span></div>
+      <div class="tick today" style="left:29.4%"><span class="up">11/30 지금</span></div>
+      <div class="tick ms" style="left:41.2%"><span class="up">12/4 초기 모델</span></div>
+      <div class="tick ms" style="left:61.8%"><span class="up">12/11 기능 동결</span></div>
+      <div class="tick band" style="left:70.6%;width:11.8%"><span class="dn" style="left:50%">12/14~18 배포</span></div>
+      <div class="tick ms" style="left:91.2%"><span class="up">12/21 QA</span></div>
+      <div class="tick" style="left:100%"><span class="up" style="transform:translateX(-100%)">12/24 끝</span></div>
+    </div>
+  </div>
+  <div class="legend"><span><i class="dot" style="background:var(--accent)"></i>지나온 기간 10일</span><span><i class="dot" style="background:var(--high)"></i>필수 마감</span><span><i class="dot" style="background:var(--mid)"></i>배포 주간</span><span>12/4까지 4일, 12/11까지 11일 남음</span></div></div>
+</section>
+
+<section>
+  <h2>원래 기획</h2>
+  <p>1인 프로젝트로 처방전·약봉투·진료기록을 읽어 공공기관 근거로 맞춤 복약·생활 안내를 만드는 웹 서비스입니다. 필수 범위는 아래 흐름 전체이고, 선택 범위는 기능 동결을 해치지 않을 때만 1~2개 합니다.</p>
+  <div class="flow" role="list">
+    <div class="step" role="listitem">업로드<small>형식·크기 검사</small></div>
+    <div class="step" role="listitem">글자 읽기<small>RapidOCR</small></div>
+    <div class="step" role="listitem">구조화<small>Claude Haiku</small></div>
+    <div class="step hit" role="listitem">약품 연결<small>EDI·이름 점수</small></div>
+    <div class="step hit" role="listitem">주의 문구<small>식약처 DUR</small></div>
+    <div class="step" role="listitem">안내서<small>근거 번호 대조</small></div>
+    <div class="step" role="listitem">챗봇<small>정확 조회</small></div>
+    <div class="step" role="listitem">안전 검사<small>응급·출력</small></div>
+  </div>
+  <p class="small">강조한 두 단계에 보완이 집중됐습니다. 원래 계획의 판단 기준은 "성분 기준 금기·주의 연결률이 70% 이상이면 진행, 낮으면 성분명 문자열 보완 연결 검토"였습니다.</p>
+</section>
+
+<section>
+  <h2>지금까지 바뀐 것</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>항목</th><th>원래</th><th>지금</th><th>영향</th></tr></thead>
+    <tbody>
+      <tr><td>성분·금기 연결<span class="when">11/27 결정</span></td><td>연결률이 낮으면 성분명 문자열로 보완 연결 검토</td><td>이름·문자열 추정 금지. 공식 코드 정확 일치만 연결하고, 근거 없으면 "확인할 수 없어요"</td><td>정확성은 오르고 연결 범위는 좁아질 수 있음. 70% 기준의 의미가 바뀜</td></tr>
+      <tr><td>주성분코드<span class="when">11/27 잠정 → 11/30 확정</span></td><td>급여목록 한 열을 그대로 사용</td><td>열 선택 오류 발견, 2,841건을 `주성분코드` 열 값으로 교정. 이전 값·백업 보관</td><td>DUR 규칙 연결 14,587 → 15,763 (잃은 연결 0)</td></tr>
+      <tr><td>성분 상태 판정<span class="when">11/27 신설</span></td><td>따로 정의 없음</td><td>성분 3상태(심평원 확인·식약처만·미확인)와 DUR 연결 3상태(전체·일부·없음)</td><td>복합제 일부 연결 때 개인 맞춤 규칙을 끔</td></tr>
+      <tr><td>DUR 범위<span class="when">11/27~11/30</span></td><td>1차 4종(병용·임부·연령·노인) 계산, 나머지 선택</td><td>8유형을 DB에 적재(병용금기 포함). 화면에 보일 유형 범위는 D-07 확정 대기</td><td>데이터는 준비됨. 화면·계산 범위 결정이 남음</td></tr>
+      <tr><td>DUR 품목 직접 항목<span class="when">11/30 결정</span></td><td>따로 정의 없음</td><td>직접 항목은 표시하되 연결 판정은 올리지 않음. "확인할 수 없어요"와 모순되던 문구 수정</td><td>공식 근거를 숨기지 않음</td></tr>
+      <tr><td>전문/일반 구분<span class="when">11/30</span></td><td>허가정보 컬럼 사용 가정</td><td>`etc_otc_name` 20,809건 비어 있음 확인 → 허가 `SPCLTY_PBLC`(공식 정의 확인)로 보완, 전체 채움</td><td>표시용 참고 정보. 복약지도 판단에는 쓰지 않음</td></tr>
+      <tr><td>기준일 모델<span class="when">11/27</span></td><td>출처·기준일 표시, 수동 갱신</td><td>처방일·조제일 저장, 조제일 기준 적용, 수집일 이력 저장 시작</td><td>처방전 사용기간 조문 미확인. 설계 전</td></tr>
+      <tr><td>자동 확인 규칙<span class="when">11/30 저녁</span></td><td>EDI가 하나로 특정될 때만 자동, 이름 1등이 높으면 미리 선택</td><td>이름이 공식 품목명과 정확히 같거나(용량·제형 표기 차이 포함) 하나로 특정되면 자동. 유사도로는 고르지 않음. 후보가 둘 이상이면 사용자 확인</td><td>사용자가 누르는 횟수 감소. 용량은 품목명으로 검증되지 않는 경우를 후보에 표시</td></tr>
+      <tr><td>[잘 모르겠어요]<span class="when">11/30 저녁</span></td><td>누르면 "확인할 수 없어요"로 확정</td><td>누르면 같은 사진을 한 번 더 읽고, 자동 확인 규칙으로 찾으면 자동 확정</td><td>글자 읽기 오류로 놓친 약을 한 번 더 구제. 사진은 확인 완료 전까지만 있음</td></tr>
+      <tr><td>글자 읽기 설정<span class="when">11/30 저녁</span></td><td>방향 판별을 항상 켬</td><td>기본 끔, 신뢰도가 낮으면 켜서 재시도</td><td>긴 줄이 깨지던 문제 해소. 가상 10건에서 약 이름 읽힘 75% → 100%</td></tr>
+      <tr><td>평가 데이터<span class="when">11/26, 11/30</span></td><td>개발용·테스트용 분리</td><td>검증용 추가, 실제 개인·가족 문서는 테스트 전용</td><td>실제 형식 변화는 반영하되 학습에는 섞지 않음</td></tr>
+      <tr><td>기관 문의<span class="when">11/30</span></td><td>약사·의사 확인만 전제</td><td>식약처·심평원·복지부 문의 초안 작성. 팀 결정 대기</td><td>창구 일부는 연결 여부 미확인. 회신 시점 불확실</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>숫자로 본 변화</h2>
+  <div class="nums">
+    <div class="box">
+      <h3>전문/일반 구분이 채워진 품목</h3>
+      <p class="small">전체 46,305품목</p>
+      <div class="bars">
+        <div class="bar"><span class="t">전</span><i style="width:55%;background:var(--bar-a)"></i>25,496 (55%)</div>
+        <div class="bar"><span class="t">후</span><i style="width:100%;background:var(--bar-b)"></i>46,305 (100%)</div>
+      </div>
+      <p class="small" style="margin-top:8px">허가 API 값과 DUR 값이 겹친 19,545품목에서 전문↔일반 충돌 0건</p>
+    </div>
+    <div class="box">
+      <h3>DUR 규칙에 9자리 코드로 연결된 정상 품목</h3>
+      <p class="small">주성분코드 교정 전후, 같은 DUR 자료</p>
+      <div class="bars">
+        <div class="bar"><span class="t">교정 전</span><i style="width:92.5%;background:var(--bar-a)"></i>14,587</div>
+        <div class="bar"><span class="t">교정 후</span><i style="width:100%;background:var(--bar-b)"></i>15,763</div>
+      </div>
+      <p class="small" style="margin-top:8px">새로 연결 1,176 · 연결 잃음 0</p>
+    </div>
+    <div class="box">
+      <h3>아직 근거를 못 찾은 품목</h3>
+      <p class="big">4,598건</p>
+      <p class="small">주성분코드·표준코드·허가 주성분 코드가 모두 없는 정상 품목(11/30 측정). 이름이나 분류로 채우지 않고 "확인할 수 없어요"로 둡니다. 원인을 아는 것은 일부(수출용 표기 약 589건)뿐입니다.</p>
+    </div>
+    <div class="box">
+      <h3>자동 확인 정밀도</h3>
+      <p class="big">808 / 808</p>
+      <p class="small">개발용 가상 처방 300건(약 810줄)에서 자동 확인된 약이 모두 정답(100%). 자동 확인 99.8%. 가상 처방전은 공식 품목명 그대로라 실제 사진의 자동률이 아니라 상한입니다.</p>
+    </div>
+    <div class="box">
+      <h3>글자 읽기: 약 이름 읽힘</h3>
+      <div class="bars">
+        <div class="bar"><span class="t">이전</span><i style="width:75%;background:var(--bar-a)"></i>18/24 (75%)</div>
+        <div class="bar"><span class="t">현재</span><i style="width:100%;background:var(--bar-b)"></i>24/24 (100%)</div>
+      </div>
+      <p class="small" style="margin-top:8px">가상 처방 10건, 한 가지 글꼴. 상병 코드 읽힘 8/17 → 15/17</p>
+    </div>
+    <div class="box">
+      <h3>한 건 처리 시간</h3>
+      <p class="big">약 7초</p>
+      <p class="small">복약안내 1건: 글자 읽기 1초 + 정리와 약 연결 5.7초. 약 연결 자체는 줄당 1ms이고, 대부분이 모델 호출입니다.</p>
+    </div>
+    <div class="box">
+      <h3>DUR 데이터</h3>
+      <p class="big">8유형 적재</p>
+      <p class="small">분할주의 2,195행만 성분코드가 없어 허가 M코드로 보완. 두 번 적재해도 중복 없음(행 해시).</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>무엇이 문제인가</h2>
+  <p class="small" style="margin-bottom:10px">심각도는 12/4·12/11 일정에 주는 영향 기준입니다. 높음은 일정 직접 위험, 중간은 품질·신뢰 위험이지만 우회 가능, 낮음은 지켜볼 항목입니다.</p>
+  <div class="issues">
+
+    <article class="issue">
+      <h3><span class="label high">높음</span>실제 사진·PDF로 시험한 적이 없음</h3>
+      <dl>
+        <dt>근거</dt><dd>확인 화면은 11/30 저녁에 완성(가상 처방전 3건·복약안내 1건으로 시험). 글자 읽기 점검은 가상 10건·글꼴 1종. 복약안내에서 <code>쎄→세</code>, <code>캡슐→캡슬</code> 오독을 확인. PDF 파싱 시험 기록 없음. 줄 단위 낮은 신뢰도 표시 미구현. 11/28·11/29 일지 없음. <code>document_routers.py</code>·<code>structuring.py</code>의 진단명 보강 수정은 커밋 전.</dd>
+        <dt>왜 문제</dt><dd>12/4 시연의 입력은 실제에 가까운 사진이어야 설득력이 있음. 가상 데이터의 자동률(99.8%)이 그대로 나오지는 않음.</dd>
+        <dt>제안</dt><dd>12/1~2에 합성 사진(기울임·그림자·손글씨 느낌)과 PDF 몇 건을 시험하고, 줄 단위 신뢰도 표시를 넣을지 결정. 실제 개인 문서는 테스트 전용으로만.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label high">높음</span>데이터 정합성 조사가 범위를 키움</h3>
+      <dl>
+        <dt>근거</dt><dd>원인 미확인 항목이 쌓임: 성분코드 없는 1,682건, 2019년 편중, 급여목록 EDI 96개 미연결, 10→11월 660코드 사라짐.</dd>
+        <dt>왜 문제</dt><dd>11/27 원칙이 "찾아도 없으면 그대로 둔다"인데 조사가 계속됨. 이 조사는 기능을 늘리지 않음.</dd>
+        <dt>제안</dt><dd>하루 시간 상한을 두고, 남는 것은 "확인할 수 없어요"로 두고 기관 문의로 넘기기.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label mid">중간</span>근거가 얇은 채 확정한 것</h3>
+      <dl>
+        <dt>근거</dt><dd>주성분코드 교정은 고시 별표2·공지·데이터 패턴·공식 화면 표본 3건에 근거. 열 이름을 직접 정의한 문장은 없음. 2023.8.22 공지 미확인, 앞 6자리 구분 미확인, 앞 6자리까지 다른 2행 원인 미상.</dd>
+        <dt>왜 문제</dt><dd>틀리면 DUR 연결 1,176건이 영향을 받음.</dd>
+        <dt>제안</dt><dd>백업·이전 값이 있어 되돌릴 수 있음. 한계는 결정 문서에 남긴 채 진행하고 기관 답변으로 갱신.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label mid">중간</span>외부 확인 의존</h3>
+      <dl>
+        <dt>근거</dt><dd>약사 질문 16개, 기관 문의 초안, 팀 확인 대기. 식약처·심평원 창구 일부는 연결 여부 미확인.</dd>
+        <dt>왜 문제</dt><dd>12/11 동결 전에 답이 올지 불확실. 기본값이 보수적이라 안전하지만 사용자에게 주는 안내가 줄어듦.</dd>
+        <dt>제안</dt><dd>우선순위 A1·B1·C1·C3부터. 답이 없으면 기본값 유지를 결정 기록에 남기기.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label low">낮음</span>처리 시간이 약 7초</h3>
+      <dl>
+        <dt>근거</dt><dd>복약안내 1건에서 글자 읽기 1초, 정리와 약 연결 5.7초. 약 연결은 줄당 1ms. 정리 단계는 모델 호출. 유사 서비스의 공개 처리 시간은 찾지 못해 비교하지 못함.</dd>
+        <dt>제안</dt><dd>단계별 진행 표시로 체감 시간을 줄이기. 규칙 기반으로 모델 호출을 건너뛰는 방법은 배포 후 과제. 다른 앱은 같은 사진으로 직접 재서 비교.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label mid">중간</span>오래된·형식이 다른 문서 처리가 설계 전</h3>
+      <dl>
+        <dt>근거</dt><dd>2018년 병원 복약안내서가 들어온 사례(테스트 전용). 처방일·조제일 분리, 처방전 사용기간 조문 미확인.</dd>
+        <dt>제안</dt><dd>"오래된 문서" 표시와 후보 제시까지만 하고, 자동 확정은 하지 않기.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label low">낮음</span>설명이 바뀐 사례 3건</h3>
+      <dl>
+        <dt>근거</dt><dd>표본 30건의 용도, 예시 약의 성분코드 유무, 두 전문/일반 컬럼 일치의 독립성이 확인 후 정정됨.</dd>
+        <dt>제안</dt><dd>숫자와 출처를 확인한 뒤 결론을 쓰는 방식 유지. 근거 문서에 한계를 같이 적기.</dd>
+      </dl>
+    </article>
+
+    <article class="issue">
+      <h3><span class="label low">낮음</span>아직 정하지 못한 것</h3>
+      <dl>
+        <dt>근거</dt><dd>Redis worker 분리는 12/11 전 결정 필요. 부트캠프 구조 가이드가 평가 대상인지 미확인.</dd>
+        <dt>제안</dt><dd>이번 주 안에 결정.</dd>
+      </dl>
+    </article>
+  </div>
+</section>
+
+<section class="box">
+  <h3>이 자료의 한계</h3>
+  <ul class="small">
+    <li>다른 팀의 구현 방식은 확인하지 못했습니다. 유사 서비스는 공개 처리 시간·정확도 수치를 찾지 못해 비교하지 못했습니다(DoseAlert 도움말과 비교 글만 확인, 아이약 페이지는 열리지 않음).</li>
+    <li>자동 확인률·글자 읽기 수치는 가상 데이터 기준입니다. 실제 사진에서는 낮아질 수 있습니다.</li>
+    <li>11/28·11/29 작업은 일지가 없어 반영하지 못했습니다. 실제로 진행한 것이 있다면 위 첫 번째 문제의 판단이 달라집니다.</li>
+    <li>심각도는 일정 영향에 대한 제 판단입니다.</li>
+  </ul>
+</section>
+</div>

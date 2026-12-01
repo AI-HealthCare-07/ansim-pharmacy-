@@ -59,7 +59,7 @@ async def update_ocr_quality(document_id, status: str, avg_confidence, char_coun
 async def get_for_structure(document_id, user_id: int):
     from tortoise import connections
     rows = await connections.get("default").execute_query_dict(
-        "SELECT status, ocr_raw FROM documents WHERE document_id = $1 AND user_id = $2",
+        "SELECT status, ocr_raw, source_track, storage_path FROM documents WHERE document_id = $1 AND user_id = $2",
         [document_id, user_id])
     return rows[0] if rows else None
 
@@ -81,3 +81,9 @@ async def update_diagnoses(document_id, user_id: int, diagnoses_json: str):
         " RETURNING status",
         [document_id, user_id, diagnoses_json])
     return rows[0] if rows else None
+
+
+async def mark_pdf_table_parse(document_id) -> None:
+    from tortoise import connections
+    await connections.get("default").execute_query_dict(
+        "UPDATE documents SET extraction_method = 'PDF_TABLE_PARSE' WHERE document_id = $1", [document_id])

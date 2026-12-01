@@ -155,14 +155,22 @@ async def main() -> None:
     ap.add_argument("--seed", type=int, default=0, help="난수 씨앗")
     ap.add_argument("--out", default="data/synthetic/v2", help="출력 폴더")
     ap.add_argument("--exclude", default="", help="제외할 drug_pool.json (쉼표 구분)")
+    ap.add_argument("--exclude-manifest", action="store_true",
+                    help="splits_manifest.json에 적힌 dev·test 약을 모두 제외(테스트용 폴더를 열지 않는다)")
     args = ap.parse_args()
 
+    from data_guard import assert_not_protected, known_item_seqs
+    assert_not_protected(args.out)
+    for f in filter(None, args.exclude.split(",")):
+        assert_not_protected(f)
     global OUT
     OUT = Path(args.out)
     OUT.mkdir(parents=True, exist_ok=True)
 
     rng = random.Random(args.seed)
     skip = {d["item_seq"] for f in filter(None, args.exclude.split(",")) for d in json.loads(Path(f).read_text(encoding="utf-8"))}
+    if args.exclude_manifest:
+        skip |= known_item_seqs()
     pool = await load_pool(args.pool, rng, skip)
     (OUT / "drug_pool.json").write_text(json.dumps(pool, ensure_ascii=False, indent=1), encoding="utf-8")
     n_q = 0

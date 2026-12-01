@@ -1,0 +1,23 @@
+{
+ "record_id": "PB-0714",
+ "drugs_in_document": [
+  "넥시움정 20mg",
+  "란스톤LFDT정 15mg"
+ ],
+ "visits": [
+  {
+   "date": "2024-02-24",
+   "clinic": "(가상)바른내과의원",
+   "items": [
+    "란스톤LFDT정 15mg"
+   ]
+  },
+  {
+   "date": "2025-12-26",
+   "clinic": "(가상)바른내과의원",
+   "items": [
+    "넥시움정 20mg"
+   ]
+  }
+ ]
+}

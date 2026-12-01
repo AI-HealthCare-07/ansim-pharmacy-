@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from app.services.pii_mask import find_residual_pii
 
 MODEL = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
-KCD_RE = re.compile(r"^[A-Z]\d{2}(?:\.\d{1,2})?$")
+KCD_RE = re.compile(r"^[A-Z]\d{2}(?:\.?\d{1,3})?$")  # 점 있어도 없어도 되고, 세세분류(5자리)까지 받는다
 KCD_FIX = {"1": "I", "l": "I", "|": "I", "0": "O"}  # OCR이 자주 헷갈리는 첫 글자
 
 

@@ -43,6 +43,8 @@ async def structure_document(document_id: _uuid.UUID):
     row = await _repo.get_for_structure(document_id, DEMO_USER_ID)
     if row is None:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    if row.get("source_track") == "A_PDF_PARSE":
+        return await _structure_pdf_table(document_id, row)
     raw = row["ocr_raw"]
     raw = _json.loads(raw) if isinstance(raw, str) else raw
     if not raw or row["status"] not in ("EXTRACTED", "STRUCTURED", "MATCHED"):
@@ -59,15 +61,54 @@ async def structure_document(document_id: _uuid.UUID):
         return JSONResponse(status_code=502, content={
             "error_code": "AI_UNAVAILABLE", "message": "AI 응답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요."})
     data = doc.model_dump(mode="json")
+    await _enrich_diagnoses(data["diagnoses"])
     await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), doc.visit_date,
                                 _json.dumps(data["diagnoses"], ensure_ascii=False))
     items = await match_document(document_id, data["drugs"])
     return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": usage}
 
 
+_PDF_DRUG_KEYS = ("name", "edi_code", "dose_per_time", "dose_unit", "times_per_day", "total_days", "timing")
+
+
+async def _structure_pdf_table(document_id, row):
+    """글자가 든 PDF(심평원 처방조제정보 표)는 AI 없이 표를 직접 읽는다."""
+    from pathlib import Path
+    from starlette.concurrency import run_in_threadpool
+    from app.services.pdf_table import UnsupportedPdf, parse_prescription_pdf
+
+    if row["status"] not in ("UPLOADED", "STRUCTURED", "MATCHED"):
+        return JSONResponse(status_code=409, content={
+            "error_code": "NOT_READY", "message": "이 문서는 지금 정리할 수 없어요."})
+    try:
+        parsed = await run_in_threadpool(lambda: parse_prescription_pdf(Path(row["storage_path"]).read_bytes()))
+    except UnsupportedPdf:
+        return JSONResponse(status_code=422, content={
+            "error_code": "PDF_UNSUPPORTED",
+            "message": "이 PDF는 아직 읽지 못해요. 처방 내용이 보이는 화면이나 종이를 사진으로 올려 주세요."})
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("pdf parse failed: %s", document_id)
+        return JSONResponse(status_code=422, content={
+            "error_code": "PDF_UNSUPPORTED", "message": "PDF를 읽는 중 문제가 생겼어요. 사진으로 올려 주세요."})
+    drugs = [{k: d.get(k) for k in _PDF_DRUG_KEYS} for d in parsed["drugs"]]
+    history = {d["name"]: {"last_date": d["last_date"], "prescription_count": d["prescription_count"]} for d in parsed["drugs"]}
+    from datetime import date as _date
+    visit = _date.fromisoformat(parsed["visit_date"]) if parsed["visit_date"] else None
+    data = {"doc_kind": "MEDICAL_RECORD", "visit_date": parsed["visit_date"], "drugs": drugs,
+            "diagnoses": parsed["diagnoses"], "unclear": [], "history": history, "row_count": parsed["row_count"]}
+    await _enrich_diagnoses(data["diagnoses"])
+    await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), visit,
+                                _json.dumps(data["diagnoses"], ensure_ascii=False))
+    await _repo.mark_pdf_table_parse(document_id)
+    items = await match_document(document_id, drugs)
+    return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": None}
+
+
 from pydantic import BaseModel as _BaseModel, Field as _Field
 
 from app.services.structuring import KCD_RE as _KCD_RE
+from app.services.kcd import enrich_diagnoses as _enrich_diagnoses
 
 
 class DiagnosisEdit(_BaseModel):
@@ -90,6 +131,7 @@ async def edit_diagnoses(document_id: _uuid.UUID, body: DiagnosesEditRequest):
         name = (d.name or "").strip() or None
         if code or name:
             items.append({"kcd_code": code, "name": name, "kcd_autocorrected": False, "user_edited": True})
+    await _enrich_diagnoses(items)
     row = await _repo.update_diagnoses(document_id, DEMO_USER_ID, _json.dumps(items, ensure_ascii=False))
     if row is None:
         return JSONResponse(status_code=409, content={

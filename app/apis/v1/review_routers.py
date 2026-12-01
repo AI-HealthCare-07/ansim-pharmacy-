@@ -22,7 +22,7 @@ from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services.documents import UPLOAD_ROOT
 from app.services.inactive_status import official_status
 from app.services.ingredient_status import decide, describe_dur_direct, describe_kind
-from app.services.matching import SQL_NAME, SQL_SELECT_ITEMS
+from app.services.matching import SQL_NAME, SQL_SELECT_ITEMS, match_one
 from app.services.reread import find_by_reread
 
 review_router = APIRouter(prefix="/documents", tags=["documents-review"])
@@ -185,8 +185,6 @@ async def reread_item(document_id: uuid.UUID, item_id: int):
     if doc["status"] not in EDITABLE:
         return _err(409, "NOT_EDITABLE", "확정한 문서는 고칠 수 없어요.")
     path = Path(doc["storage_path"]) if doc["storage_path"] else None
-    if path is None or not path.exists():
-        return {"found": False, "reason": "NO_PHOTO"}
     rows = await conn.execute_query_dict(
         "SELECT drug_name, confirmed_by FROM document_items WHERE item_id = $1 AND document_id = $2",
         [item_id, document_id])
@@ -194,18 +192,24 @@ async def reread_item(document_id: uuid.UUID, item_id: int):
         return _err(404, "ITEM_NOT_FOUND", "약 줄을 찾을 수 없어요.")
     if rows[0]["confirmed_by"] is not None:
         return {"found": False, "reason": "ALREADY_DECIDED"}
+    if path is None or not path.exists():
+        # 다시 읽을 사진이 없어도 자동 선택 규칙은 한 번 더 돌린다(PDF·원본을 지운 문서)
+        hit = await match_one(conn, {"name": rows[0]["drug_name"]})
+        if hit["kind"] != "AUTO":
+            return {"found": False, "reason": "NO_PHOTO"}
+        hit = {**hit, "read_name": rows[0]["drug_name"]}
+    else:
+        def _read():
+            out: list[str] = []
+            for use_cls in (False, True):
+                r = get_engine(use_cls)(str(path))
+                out += list(r.txts or [])
+            return out
 
-    def _read():
-        out: list[str] = []
-        for use_cls in (False, True):
-            r = get_engine(use_cls)(str(path))
-            out += list(r.txts or [])
-        return out
-
-    lines = await asyncio.to_thread(_read)
-    hit = await find_by_reread(conn, rows[0]["drug_name"], lines)
-    if hit is None:
-        return {"found": False, "reason": "NOT_FOUND"}
+        lines = await asyncio.to_thread(_read)
+        hit = await find_by_reread(conn, rows[0]["drug_name"], lines)
+        if hit is None:
+            return {"found": False, "reason": "NOT_FOUND"}
     await conn.execute_query_dict(
         "UPDATE document_items SET matched_item_seq = $3::item_seq_t, match_method = 'NAME_TRGM',"
         " match_score = 1, match_candidates = $4::jsonb, needs_review = false, confirmed_by = 'AUTO'"

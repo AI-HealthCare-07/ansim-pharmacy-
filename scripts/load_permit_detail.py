@@ -9,7 +9,7 @@
   - medicines.ee/ud/nb_doc_id : 비어 있는 정상 약만 채움(이미 값이 있으면 건드리지 않음)
 원칙: 이름 매칭·추정 없음. 받은 원문 그대로 저장한다.
 """
-import argparse, asyncio, json, os, re, sys
+import argparse, asyncio, hashlib, json, os, re, sys
 from pathlib import Path
 import asyncpg
 from dotenv import dotenv_values
@@ -41,12 +41,19 @@ async def main(apply):
         not_in_db = [s for s in recs if s not in exist]
         will_fill = [s for s in recs if s in exist and not exist[s]["has_doc"] and exist[s]["cancel_name"] == "정상"]
         print(f"DB에 없는 품목 {len(not_in_db):,}건(적재 안 함), doc_id 새로 채울 정상 약 {len(will_fill):,}건")
+        # 이미 같은 내용이 들어 있는 품목은 건너뛴다(본문 3종 해시 비교). 다시 돌려도 안전하다.
+        have = {r["item_seq"]: r["h"] for r in await con.fetch(
+            "SELECT item_seq, md5(coalesce(ee_doc_data,'')||'|'||coalesce(ud_doc_data,'')||'|'||coalesce(nb_doc_data,'')) AS h FROM medicine_permit_detail")}
+        h = lambda r: hashlib.md5("|".join((r.get(k) or "") for k in ("EE_DOC_DATA", "UD_DOC_DATA", "NB_DOC_DATA")).encode("utf-8")).hexdigest()
+        todo = [s for s, r in recs.items() if s in exist and have.get(s) != h(r)]
+        print(f"이미 같은 내용 {len(recs) - len(not_in_db) - len(todo):,}건 건너뜀, 새로 쓰거나 바꿀 품목 {len(todo):,}건")
         if not apply:
             print("점검만 했어요. 적재하려면 --apply"); return
         async with con.transaction():
-            for s, r in recs.items():
-                if s not in exist:
-                    continue
+            for n, s in enumerate(todo, 1):
+                r = recs[s]
+                if n % 2000 == 0:
+                    print(f"  {n:,}/{len(todo):,}건 처리 중…", flush=True)
                 await con.execute("""
                   INSERT INTO medicine_permit_detail (item_seq, ee_doc_data, ud_doc_data, nb_doc_data, main_item_ingr, atc_code, edi_code, chart, storage_method, valid_term, change_date, source_label)
                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'허가정보 상세 API 2026-11-27')

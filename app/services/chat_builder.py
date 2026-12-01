@@ -1,0 +1,251 @@
+"""복약 상담 챗봇 v0(12/4 시연판): 버튼 질문만, 규칙 기반, AI·모델 호출 없음.
+
+- 답은 올려 주신 약의 식약처 원문 문장을 그대로 모아 보여 준다(지어내지 않음). 없으면 '확인할 수 없어요'.
+- 경계 질문(끊기·두 배·대체 약·처방 이유)은 고정 문구로 거절하고, 병원·약국에 물어볼 질문만 만들어 준다(답이나 대체 약은 쓰지 않음, D-12).
+- 직접 입력, RAG, 대화 요약은 이후 단계. 고정 문구는 모두 약사 확인 대상이다.
+"""
+from __future__ import annotations
+
+import re
+
+from app.services.guide_builder import DISCLAIMER
+from app.services.schedule_builder import meal_sentences
+
+SHOWN_GENERAL = 3
+SHOWN_BOUNDARY = ["BND-STOP", "BND-WHY"]
+MAX_SENTENCES_PER_ITEM = 3
+MAX_SENTENCE_LEN = 500
+MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞여 들어온 문장은 보여 주지 않는다(원문 정리는 build_drug_warnings에서)
+SOURCE_PREFIX = "식약처 의약품 제품 허가정보 – "
+
+NO_EVIDENCE = ("올려 주신 약의 식약처 허가 문서에서 이 질문에 맞는 문구를 찾지 못했어요. "
+               "문구가 없다는 것이 괜찮다는 뜻은 아니에요. 약사에게 확인해 주세요.")
+NOT_READY = "이 질문은 아직 준비 중이에요. 병원·약국에서 확인해 주세요."
+
+REFUSALS = {
+    "BND-STOP": ("약을 끊거나 양·시간을 바꾸는 일은 여기서 답할 수 없어요. 처방한 의사나 약사와 꼭 상의하세요.", "RULE_STOP_DRUG", ["SIT-STOMACH"]),
+    "BND-DOUBLE": ("빠뜨린 약을 한꺼번에 먹는 등 양이나 시간을 바꾸는 일은 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_DOUBLE_DOSE", ["SIT-MISSED"]),
+    "BND-SUBST": ("다른 약으로 바꿔 먹어도 되는지는 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_SUBSTITUTE", ["SIT-OTHERDRUG"]),
+    "BND-WHY": ("왜 이 약이 처방됐는지, 병과 맞는지는 여기서 판단하지 않아요. 처방한 의사에게 물어보세요.", "RULE_DIAGNOSIS", []),
+}
+VISIT_QUESTIONS = {
+    "SIT-STOMACH": ["약을 먹고 속이 불편한데, 먹는 시간이나 방법을 바꿔야 하는지 알려 주세요.",
+                    "이 증상이 약 때문일 수 있는지 확인해 주세요.",
+                    "어떤 증상이면 바로 다시 방문해야 하나요?"],
+    "SIT-OTHERDRUG": ["지금 먹는 다른 약과 이 약을 같이 먹어도 되는지 확인해 주세요.",
+                      "영양제나 한약도 같이 먹어도 되는지 알려 주세요.",
+                      "시간을 나눠서 먹어야 하는 약이 있나요?"],
+    "SIT-MISSED": ["약 먹는 시간을 놓쳤을 때 이 약은 어떻게 해야 하나요?",
+                   "한 번 빠뜨리면 다음에는 어떻게 먹어야 하나요?",
+                   "자주 잊는데 먹는 시간을 바꿔도 되나요?"],
+    "SIT-DROWSY": ["졸리거나 어지러운 것이 약 때문일 수 있는지 확인해 주세요.",
+                   "운전이나 기계를 다뤄도 되는지 알려 주세요.",
+                   "먹는 시간을 바꾸면 도움이 되는지 알려 주세요."],
+    "SIT-PREG": ["임신·수유 중인데 이 약을 계속 먹어도 되는지 확인해 주세요.",
+                 "임신·수유 중에 주의할 점이 있는지 알려 주세요."],
+}
+# 질문 → 찾을 원문 (warning_type 또는 life_flag)
+HEADLINES = {  # 근거 문장이 있을 때만 쓰는 고정 안내(약사 확인 대상). 판단·권유는 허가 문서가 말하는 범위 안에서만.
+    "GEN-ALCOHOL": "술에 관한 주의 문구가 있어요. 약을 먹는 동안 술은 마시기 전에 약사에게 먼저 확인하세요.",
+    "GEN-DROWSY": "졸음·어지러움 또는 운전 관련 주의 문구가 있어요. 졸리거나 어지러우면 운전이나 기계 조작은 피하고, 계속되면 의사·약사와 상의하세요.",
+    "GEN-SIDEEFF": "아래 증상이 나타나면 바로 의사·약사에게 알리세요. 숨쉬기 힘들거나 얼굴이 붓는 등 심하면 119에 전화하세요.",
+    "GEN-PREG": "임신·수유 중이면 먹기 전에 의사·약사에게 꼭 알려 주세요.",
+    "GEN-HOWTO": "먹는 시간과 횟수는 처방전과 복약 시간표를 따르세요. 아래는 허가 문서의 용법 원문이에요.",
+    "FREE": "질문과 가까운 허가 문서의 문장을 찾았어요. 내 상황에 맞는지는 약사에게 확인하세요.",
+}
+EVIDENCE_LABEL = "근거 (식약처 허가 문서 원문)"
+
+WARN_RULES = {
+    "GEN-ALCOHOL": {"flags": {"ALCOHOL"}, "lead": "술에 대해 허가 문서에는 이렇게 나와 있어요."},
+    "GEN-DROWSY": {"flags": {"DROWSY", "DIZZY", "DRIVING"}, "lead": "졸음·어지러움·운전에 대해 허가 문서에는 이렇게 나와 있어요."},
+    "GEN-SIDEEFF": {"types": {"ADVERSE"}, "emergency": True, "lead": "이런 증상이 나타나면 상담하라고 허가 문서에 나와 있어요."},
+    "GEN-PREG": {"types": {"SPECIAL_POP"}, "lead": "임신·수유 등에 대해 허가 문서에는 이렇게 나와 있어요."},
+}
+
+
+def select_presets(presets: list[dict], flags: dict) -> dict:
+    """show_when을 처방 약·건강정보와 대조해 화면에 보일 질문을 고른다(규칙만)."""
+    def ok(p):
+        sw = p.get("show_when") or {}
+        if "life_flag" in sw and not flags.get("life_flags", set()) & {sw["life_flag"]}:
+            return False
+        if sw.get("has_diagnosis") and not flags.get("has_diagnosis"):
+            return False
+        if sw.get("pregnancy_or_breastfeeding") and not flags.get("pregnancy"):
+            return False
+        return True
+    gen = [p for p in presets if p["category"] == "GENERAL" and p["preset_code"] != "GEN-LIFE" and ok(p)]
+    gen.sort(key=lambda p: p["sort_order"])
+    sit = sorted((p for p in presets if p["category"] == "SITUATION" and ok(p)), key=lambda p: p["sort_order"])
+    bnd = [p for code in SHOWN_BOUNDARY for p in presets if p["preset_code"] == code]
+    return {"general": gen[:SHOWN_GENERAL + 2], "boundary": bnd, "situations": sit}
+
+
+def _cite(cites: list[dict], item_name: str, quoted: str) -> int:
+    title = SOURCE_PREFIX + item_name
+    for c in cites:
+        if c["source_title"] == title and c["quoted_text"] == quoted:
+            return c["ref_no"]
+    n = len(cites) + 1
+    cites.append({"ref_no": n, "source_kind": "DRUG_WARNING", "source_title": title, "quoted_text": quoted})
+    return n
+
+
+def _result(status, content, safety="SAFE", cites=None, follow=None, visit=None, refusal=None, headline=None):
+    return {"headline": headline, "answer_status": status, "safety_label": safety, "is_refusal": status == "REFUSED",
+            "safety_rule_hit": refusal, "content": content, "citations": cites or [],
+            "follow_up_presets": follow or [], "visit_questions": visit,
+            "disclaimer": DISCLAIMER, "ai_generated": False}
+
+
+def answer_preset(code: str, items: list[dict]) -> dict:
+    """items: [{item_name, ud: [허가 용법 문단], warnings: [{warning_type, sentence, life_flags, is_emergency}]}]"""
+    if code in REFUSALS:
+        text, rule, follow = REFUSALS[code]
+        visit = ["이 약을 처방한 이유와 어떤 증상에 쓰는 약인지 알려 주세요."] if code == "BND-WHY" else None
+        return _result("REFUSED", text, "BOUNDARY", follow=follow, visit=visit, refusal=rule)
+    if code in VISIT_QUESTIONS:
+        return _result("ANSWERED", "병원·약국에서 물어볼 질문을 정리했어요. 답은 의사·약사에게 들으세요.",
+                       visit=VISIT_QUESTIONS[code])
+    if code in ("GEN-HOWTO", "GEN-ALCOHOL"):
+        return answer_decision(code, items)
+    if code == "GEN-HOWTO":
+        cites, lines = [], []
+        for it in items:
+            paras = it.get("ud") or []
+            if paras:
+                refs = " ".join(f"[{_cite(cites, it['item_name'], p)}]" for p in paras[:MAX_SENTENCES_PER_ITEM])
+                lines.append(f"{it['item_name']}: " + " ".join(paras[:MAX_SENTENCES_PER_ITEM]) + " " + refs)
+        if not lines:
+            return _result("NO_EVIDENCE", NO_EVIDENCE)
+        return _result("ANSWERED", "\n".join(lines), cites=cites, follow=["GEN-SIDEEFF"], headline=HEADLINES["GEN-HOWTO"])
+    rule = WARN_RULES.get(code)
+    if not rule:
+        return _result("NO_EVIDENCE", NOT_READY)
+    cites, lines = [], []
+    for it in items:
+        cand = []
+        for w in it.get("warnings") or []:
+            hit = (rule.get("flags") and set(w.get("life_flags") or []) & rule["flags"]) \
+                or (rule.get("types") and w["warning_type"] in rule["types"]) \
+                or (rule.get("emergency") and w.get("is_emergency"))
+            sent = w["sentence"]
+            if hit and len(sent) <= MAX_SENTENCE_LEN and not MARKUP_RE.search(sent):
+                cand.append((0 if w.get("is_emergency") else 1, len(sent), sent))
+        cand.sort(key=lambda c: (c[0], c[1]))  # 중지·상담 문구 먼저, 짧은 문장 먼저
+        picked = list(dict.fromkeys(c[2] for c in cand))[:MAX_SENTENCES_PER_ITEM]
+        if picked:
+            refs = " ".join(f"[{_cite(cites, it['item_name'], s)}]" for s in picked)
+            lines.append(f"{it['item_name']}: " + " ".join(picked) + " " + refs)
+    if not lines:
+        return _result("NO_EVIDENCE", NO_EVIDENCE, follow=["SIT-OTHERDRUG"], headline="이 질문은 허가 문서에서 확인할 수 없어요. 약사에게 물어보세요.")
+    return _result("ANSWERED", "\n".join(lines), cites=cites, headline=HEADLINES[code],
+                   follow=[c for c in ("GEN-DROWSY", "GEN-SIDEEFF") if c != code][:2])
+
+
+def answer_emergency(text: str) -> dict:
+    return _result("EMERGENCY", text, "EMERGENCY", refusal="RULE_EMERGENCY")
+
+
+def answer_free(hits: list[dict]) -> dict:
+    """RAG 결과(질문과 가까운 원문 문장)를 그대로 보여 준다. 없으면 '확인할 수 없어요'."""
+    if not hits:
+        return _result("NO_EVIDENCE", NO_EVIDENCE, follow=["SIT-OTHERDRUG"], headline="이 질문은 허가 문서에서 확인할 수 없어요. 약사에게 물어보세요.")
+    cites, lines = [], []
+    for h in hits:
+        lines.append(f"{h['item_name']}: {h['text']} [{_cite(cites, h['item_name'], h['text'])}]")
+    return _result("ANSWERED", "\n".join(lines), cites=cites, follow=["GEN-SIDEEFF"], headline=HEADLINES["FREE"])
+
+
+SUMMARY_AFTER = 10  # 메시지가 이 수를 넘으면 요약한다(CHT-001)
+SUMMARY_MAX_LINES = 12
+_RESULT = {"ANSWERED": "원문을 찾았어요", "NO_EVIDENCE": "확인할 수 없었어요", "REFUSED": "안전 안내를 드렸어요", "EMERGENCY": "응급 안내를 드렸어요"}
+
+
+def build_summary(messages: list[dict]) -> str:
+    """질문과 결과만 간추린다(규칙, AI 없음). messages: 시간 순 [{role, content, answer_status}]."""
+    rows, pending = [], None
+    for m in messages:
+        if m["role"] == "USER":
+            pending = m["content"]
+        elif m["role"] == "ASSISTANT" and pending is not None:
+            rows.append((pending, _RESULT.get(m.get("answer_status"), "")))
+            pending = None
+    seen, uniq = set(), []
+    for q, r in rows:
+        if q not in seen:
+            seen.add(q)
+            uniq.append((q, r))
+    shown = uniq[-SUMMARY_MAX_LINES:]
+    head = f"지금까지 물어본 내용 {len(uniq)}개" + (f" (최근 {len(shown)}개)" if len(shown) < len(uniq) else "")
+    return head + "\n" + "\n".join(f"· {q} — {r}" for q, r in shown)
+
+
+# ───── 된다/안 된다, 식전/식후를 분명히 말하는 질문(GEN-ALCOHOL, GEN-HOWTO) ─────
+AVOID_RE = re.compile(r"피[하할해]|금지|마시지|삼가|하지\s*말|투여하지|복용하지")
+ASK_PHARM = "약사에게 문의하세요."
+
+
+def _meal_word(text: str) -> str | None:
+    """'식후'만 또는 '식전'만 있을 때만 정한다. 둘 다 있거나 공복·식간처럼 애매하면 None."""
+    after, before = "식후" in text, "식전" in text
+    if after and not before:
+        return "식후"
+    if before and not after:
+        return "식전"
+    return None
+
+
+def meal_decision(it: dict) -> tuple[str, list[str], list[str]]:
+    """약 하나의 식사 기준: (안내 한 줄, 근거 줄, 허가문서 인용 문장). 처방 원문 > 허가 문서 > 약사 문의."""
+    name = it["item_name"]
+    tt = (it.get("timing_text") or "").strip()
+    w = _meal_word(tt) if tt else None
+    if w:
+        return f"{name}: 처방전 기준 {tt}에 드세요.", [f"{name}: 처방전에 '{tt}'이라고 적혀 있어요."], []
+    sents = meal_sentences(it.get("ud") or [])
+    for sent in sents:
+        w = _meal_word(sent)
+        if w and not AVOID_RE.search(sent):
+            return f"{name}: 허가 문서에는 {w}에 먹도록 나와 있어요. 처방전의 안내가 우선이에요.", [f"{name}: {sent}"], [sent]
+    if sents:
+        if any("공복" in x and AVOID_RE.search(x) for x in sents):
+            return (f"{name}: 빈속(공복)에는 먹지 않는 게 좋다고 나와 있어요. 식전·식후 정확한 시간은 {ASK_PHARM}",
+                    [f"{name}: {s}" for s in sents], sents)
+        return f"{name}: 식사와 관련한 주의 문구가 있어요. {ASK_PHARM}", [f"{name}: {s}" for s in sents], sents
+    return f"{name}: 처방전에 식사 기준이 적혀 있지 않아요. {ASK_PHARM}", [], []
+
+
+def alcohol_decision(it: dict) -> tuple[str, list[str]]:
+    name = it["item_name"]
+    sents = list(dict.fromkeys(
+        w["sentence"] for w in it.get("warnings") or []
+        if "ALCOHOL" in (w.get("life_flags") or []) and len(w["sentence"]) <= MAX_SENTENCE_LEN and not MARKUP_RE.search(w["sentence"])))
+    sents = sorted(sents, key=len)[:MAX_SENTENCES_PER_ITEM]
+    if not sents:
+        return f"{name}: 허가 문서에서 술에 관한 문구를 찾지 못했어요. {ASK_PHARM}", []
+    if any(AVOID_RE.search(x) for x in sents):
+        return f"{name}: 술은 피하세요. 허가 문서에 피하라고 나와 있어요.", sents
+    return f"{name}: 술에 관한 주의 문구가 있어요. 마시기 전에 약사에게 확인하세요.", sents
+
+
+def answer_decision(code: str, items: list[dict]) -> dict:
+    cites, evidence, heads = [], [], []
+    for it in items:
+        if code == "GEN-ALCOHOL":
+            head, sents = alcohol_decision(it)
+            quotes = sents
+            ev = [f"{it['item_name']}: {x}" for x in sents]
+        else:
+            head, ev, quotes = meal_decision(it)
+        heads.append(head)
+        refs = " ".join(f"[{_cite(cites, it['item_name'], q)}]" for q in quotes)
+        if ev:
+            evidence.append(" ".join(ev) + (" " + refs if refs else ""))
+    follow = ["GEN-DROWSY", "GEN-SIDEEFF"] if code == "GEN-ALCOHOL" else ["GEN-SIDEEFF"]
+    # 약사 문의로 끝나는 약은 바로 물어볼 질문을 만들어 준다(답이 아니라 질문만)
+    ask = [it["item_name"] for it, h in zip(items, heads) if ASK_PHARM in h]
+    topic = "복용 중에 술을 마셔도 되는지" if code == "GEN-ALCOHOL" else "식사 전에 먹는지, 후에 먹는지"
+    visit = [f"{n}: {topic} 알려 주세요." for n in ask] or None
+    return _result("ANSWERED", "\n".join(evidence) or "근거로 보여 줄 문장이 없어요.", cites=cites, follow=follow,
+                   headline="\n".join(heads), visit=visit)

@@ -1,0 +1,165 @@
+"""복약 상담 챗봇 API(12/4 시연판): 버튼 질문만, 규칙 기반. AI·모델 호출 없음(services/chat_builder.py)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from tortoise import connections
+
+from app.apis.v1.document_routers import DEMO_USER_ID
+from app.services import retrieval
+from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_preset, build_summary, select_presets
+from app.services.chat_safety import EMERGENCY_TEXT, MAX_LEN, PII_REFUSAL, classify, route_topic
+from app.services.pii_mask import find_residual_pii, mask_lines
+from app.services.guide_builder import DISCLAIMER, permit_paragraphs
+
+chat_router = APIRouter(prefix="/chat", tags=["chat"])
+
+SQL_ITEMS = """
+SELECT di.matched_item_seq::text AS item_seq, m.item_name, di.timing_text
+  FROM document_items di JOIN medicines m ON m.item_seq = di.matched_item_seq
+ WHERE di.document_id = $1 AND di.ai_excluded IS NOT TRUE ORDER BY di.line_no
+"""
+SQL_WARN = """
+SELECT warning_type, sentence, life_flags, is_emergency
+  FROM drug_warnings WHERE item_seq = $1::item_seq_t ORDER BY article_seq, sentence_seq
+"""
+SQL_UD = "SELECT ud_doc_data AS ud FROM medicine_permit_detail WHERE item_seq = $1"
+
+
+SQL_SKIPPED = """
+SELECT drug_name FROM document_items
+ WHERE document_id = $1 AND (matched_item_seq IS NULL OR ai_excluded IS TRUE) ORDER BY line_no
+"""
+
+
+async def _skipped_note(conn, document_id) -> tuple[list[str], str | None]:
+    """연결하지 못했거나 AI 안내를 받지 않기로 한 약. 답에서 빠지므로 빠졌다고 알린다."""
+    names = [r["drug_name"] for r in await conn.execute_query_dict(SQL_SKIPPED, [document_id])]
+    if not names:
+        return [], None
+    return names, f"{len(names)}개 약({', '.join(names)})은 연결하지 못했거나 안내에서 빼서 이 답에 들어 있지 않아요. 이 약들은 약사에게 확인하세요."
+
+
+class SessionIn(BaseModel):
+    document_id: uuid.UUID
+
+
+class MessageIn(BaseModel):
+    preset_code: str | None = None
+    content: str | None = None
+
+
+def _err(code: str, msg: str, status: int = 404):
+    return JSONResponse(status_code=status, content={"error_code": code, "message": msg})
+
+
+async def _load_items(conn, document_id) -> list[dict]:
+    items, seen = [], set()
+    for r in await conn.execute_query_dict(SQL_ITEMS, [document_id]):
+        if r["item_seq"] in seen:
+            continue
+        seen.add(r["item_seq"])
+        ud = await conn.execute_query_dict(SQL_UD, [r["item_seq"]])
+        items.append({"item_seq": r["item_seq"], "item_name": r["item_name"], "timing_text": r["timing_text"],
+                      "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
+                      "warnings": await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])})
+    return items
+
+
+@chat_router.post("/sessions", status_code=201)
+async def create_session(body: SessionIn):
+    conn = connections.get("default")
+    doc = await conn.execute_query_dict(
+        "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2", [body.document_id, DEMO_USER_ID])
+    if not doc:
+        return _err("NOT_FOUND", "문서를 찾을 수 없어요.")
+    items = await _load_items(conn, body.document_id)
+    if not items:
+        return _err("NO_MEDICINE", "연결된 약이 없어서 상담을 시작할 수 없어요. 약을 먼저 확인해 주세요.", 409)
+    life = {f for it in items for w in it["warnings"] for f in (w["life_flags"] or [])}
+    has_dx = bool(doc[0]["diagnoses"]) and doc[0]["diagnoses"] not in ("[]", "null")
+    presets = await conn.execute_query_dict(
+        "SELECT preset_code, category, question_text, show_when, sort_order FROM chat_preset_questions WHERE is_active")
+    for p in presets:
+        if isinstance(p["show_when"], str):
+            p["show_when"] = json.loads(p["show_when"])
+    sel = select_presets(presets, {"life_flags": life, "has_diagnosis": has_dx, "pregnancy": False})
+    snap = {"items": [{"item_seq": i["item_seq"], "name": i["item_name"]} for i in items]}
+    shown = [p["preset_code"] for k in ("general", "boundary", "situations") for p in sel[k]]
+    row = await conn.execute_query_dict(
+        "INSERT INTO chat_sessions (user_id, document_id, context_snapshot, recommended_presets) "
+        "VALUES ($1, $2, $3::jsonb, $4::text[]) RETURNING session_id",
+        [DEMO_USER_ID, body.document_id, json.dumps(snap, ensure_ascii=False), shown])
+    cut = lambda ps: [{k: p[k] for k in ("preset_code", "category", "question_text")} for p in ps]  # noqa: E731
+    skipped, skipped_note = await _skipped_note(conn, body.document_id)
+    return {"session_id": str(row[0]["session_id"]), "context": snap, "disclaimer": DISCLAIMER, "skipped_note": skipped_note,
+            "presets": cut(sel["general"] + sel["boundary"]), "situations": cut(sel["situations"])}
+
+
+@chat_router.post("/sessions/{session_id}/messages")
+async def post_message(session_id: uuid.UUID, body: MessageIn):
+    conn = connections.get("default")
+    ses = await conn.execute_query_dict(
+        "SELECT document_id FROM chat_sessions WHERE session_id = $1 AND user_id = $2", [session_id, DEMO_USER_ID])
+    if not ses:
+        return _err("NOT_FOUND", "대화방을 찾을 수 없어요.")
+    items = await _load_items(conn, ses[0]["document_id"])
+    mode, preset, counts = "PRESET", body.preset_code, {}
+    if preset:
+        pq = await conn.execute_query_dict(
+            "SELECT question_text FROM chat_preset_questions WHERE preset_code = $1 AND is_active", [preset])
+        if not pq:
+            return _err("NOT_FOUND", "없는 질문이에요.")
+        question = pq[0]["question_text"]
+        ans = answer_preset(preset, items)
+    else:
+        mode = "FREE_TEXT"
+        raw = (body.content or "").strip()
+        if not raw:
+            return _err("EMPTY", "질문을 입력해 주세요.", 422)
+        if len(raw) > MAX_LEN:
+            return _err("TOO_LONG", f"질문은 {MAX_LEN}자까지 입력할 수 있어요.", 422)
+        lines, counts = mask_lines([raw])
+        question = lines[0]
+        if find_residual_pii(question):  # 가려지지 않은 식별정보가 남으면 저장하지 않는다
+            return _err("PII_FOUND", PII_REFUSAL, 422)
+        sf = classify(question)
+        if sf["label"] == "EMERGENCY":
+            ans = answer_emergency(EMERGENCY_TEXT)
+        elif sf["label"] == "BOUNDARY":
+            ans = answer_preset(sf["preset"], items)
+            ans["safety_rule_hit"] = sf["rule"]
+        elif route_topic(question):  # 버튼 질문과 같은 뜻이면 같은 원문 답으로 연결
+            ans = answer_preset(route_topic(question), items)
+        else:
+            ans = answer_free(await asyncio.to_thread(retrieval.rank, question, retrieval.build_passages(items)))
+    u = await conn.execute_query_dict(
+        "INSERT INTO chat_messages (session_id, role, input_mode, preset_code, content, pii_mask_counts) "
+        "VALUES ($1, 'USER', $2, $3, $4, $5::jsonb) RETURNING message_id",
+        [session_id, mode, preset, question, json.dumps(counts)])
+    a = await conn.execute_query_dict(
+        "INSERT INTO chat_messages (session_id, role, content, safety_label, safety_rule_hit, is_refusal, answer_status, "
+        "follow_up_presets, visit_questions) VALUES ($1, 'ASSISTANT', $2, $3, $4, $5, $6, $7::text[], $8::jsonb) RETURNING message_id",
+        [session_id, ans["content"], ans["safety_label"], ans["safety_rule_hit"], ans["is_refusal"], ans["answer_status"],
+         ans["follow_up_presets"], json.dumps(ans["visit_questions"], ensure_ascii=False) if ans["visit_questions"] else None])
+    mid = a[0]["message_id"]
+    for c in ans["citations"]:
+        await conn.execute_query(
+            "INSERT INTO evidence_citations (message_id, ref_no, source_kind, source_title, quoted_text) VALUES ($1,$2,$3,$4,$5)",
+            [mid, c["ref_no"], c["source_kind"], c["source_title"], c["quoted_text"]])
+    summary = None
+    cnt = await conn.execute_query_dict("SELECT message_count FROM chat_sessions WHERE session_id = $1", [session_id])
+    if cnt and cnt[0]["message_count"] > SUMMARY_AFTER:  # 10개 넘으면 요약(지금은 규칙, 이후 AI 요약으로 바꿀 수 있다)
+        msgs = await conn.execute_query_dict(
+            "SELECT role, content, answer_status FROM chat_messages WHERE session_id = $1 ORDER BY message_id", [session_id])
+        summary = build_summary(msgs)
+        await conn.execute_query(
+            "UPDATE chat_sessions SET summary = $2, summarized_upto_msg_id = $3 WHERE session_id = $1", [session_id, summary, mid])
+    _, skipped_note = await _skipped_note(conn, ses[0]["document_id"])
+    return {"user_message_id": u[0]["message_id"], "question_text": question, "summary": summary,
+            "assistant": {"message_id": mid, "skipped_note": skipped_note, **ans}}

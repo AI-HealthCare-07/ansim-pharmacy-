@@ -15,6 +15,22 @@ initialize_tortoise(app)
 app.include_router(v1_routers)
 
 
+@app.on_event("startup")
+async def warm_embedding_model():
+    """직접 물어보기의 첫 질문이 느리지 않게, 서버가 켜질 때 모델을 미리 올려 둔다(실패해도 서버는 계속 켜진다)."""
+    import asyncio
+
+    from app.services import retrieval
+
+    async def _warm():
+        try:
+            await asyncio.to_thread(retrieval._load)
+        except Exception:  # noqa: BLE001
+            pass
+
+    asyncio.create_task(_warm())
+
+
 @app.get("/app", include_in_schema=False)
 async def review_page():
     """확인·수정 화면(시연용 한 장)."""

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 
 from fastapi import APIRouter
@@ -11,7 +12,8 @@ from pydantic import BaseModel
 from tortoise import connections
 
 from app.apis.v1.document_routers import DEMO_USER_ID
-from app.services import retrieval
+from app.services import easy_words, retrieval
+AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
 from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_preset, build_summary, select_presets
 from app.services.chat_safety import EMERGENCY_TEXT, MAX_LEN, PII_REFUSAL, classify, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
@@ -65,7 +67,10 @@ async def _load_items(conn, document_id) -> list[dict]:
             continue
         seen.add(r["item_seq"])
         ud = await conn.execute_query_dict(SQL_UD, [r["item_seq"]])
+        easy = await conn.execute_query_dict(
+            "SELECT use_method_qesitm FROM medicines WHERE item_seq = $1::item_seq_t", [r["item_seq"]])
         items.append({"item_seq": r["item_seq"], "item_name": r["item_name"], "timing_text": r["timing_text"],
+                      "easy_use": (easy[0]["use_method_qesitm"] or "").strip() if easy else "",
                       "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
                       "warnings": await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])})
     return items
@@ -138,6 +143,19 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
             ans = answer_preset(route_topic(question), items)
         else:
             ans = answer_free(await asyncio.to_thread(retrieval.rank, question, retrieval.build_passages(items)))
+    import logging
+    logging.getLogger("uvicorn.error").warning("쉬운 말 단계: preset=%s status=%s cites=%s", preset, ans["answer_status"], len(ans["citations"]))
+    if ans["answer_status"] == "ANSWERED" and ans["citations"] and ans["headline"] \
+            and (preset or route_topic(question)) in AI_EASY_CODES:
+        # 졸음·증상·임신 답: 원문 문장을 쉬운 말 한 줄씩으로 옮긴다(검사에 걸리면 규칙 안내 그대로)
+        by: dict[str, list[str]] = {}
+        for c in ans["citations"]:
+            by.setdefault(c["source_title"].split(" – ", 1)[-1], []).append(c["quoted_text"])
+        easy = await easy_words.simplify(question, [{"name": re.sub(r"\(.*?\)", "", n).strip(), "sentences": v[:2]}
+                                                    for n, v in by.items()])
+        if easy:
+            ans["headline"] = ans["headline"].split("\n")[0] + "\n" + "\n".join(easy)
+            ans["ai_generated"] = True
     u = await conn.execute_query_dict(
         "INSERT INTO chat_messages (session_id, role, input_mode, preset_code, content, pii_mask_counts) "
         "VALUES ($1, 'USER', $2, $3, $4, $5::jsonb) RETURNING message_id",

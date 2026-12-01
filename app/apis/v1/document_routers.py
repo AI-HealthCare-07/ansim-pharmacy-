@@ -50,8 +50,12 @@ async def structure_document(document_id: _uuid.UUID):
     if not raw or row["status"] not in ("EXTRACTED", "STRUCTURED", "MATCHED"):
         return JSONResponse(status_code=409, content={
             "error_code": "NOT_READY", "message": "글자 읽기가 끝난 문서만 정리할 수 있어요."})
+    import logging as _lg
+    import time as _t
+    _t0 = _t.perf_counter()
     try:
         doc, usage = await structure_ocr(raw["lines"])
+        _lg.getLogger("uvicorn.error").warning("시간: AI 약 정리 %.1f초", _t.perf_counter() - _t0)
     except StructuringError as e:
         return JSONResponse(status_code=STRUCT_ERR_STATUS.get(e.code, 500),
                             content={"error_code": e.code, "message": e.message})
@@ -64,7 +68,9 @@ async def structure_document(document_id: _uuid.UUID):
     await _enrich_diagnoses(data["diagnoses"])
     await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), doc.visit_date,
                                 _json.dumps(data["diagnoses"], ensure_ascii=False))
+    _t1 = _t.perf_counter()
     items = await match_document(document_id, data["drugs"])
+    _lg.getLogger("uvicorn.error").warning("시간: 약 찾기 %.1f초", _t.perf_counter() - _t1)
     return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": usage}
 
 

@@ -47,3 +47,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             "details": exc.errors(),
         },
     )
+
+
+@app.on_event("startup")
+async def warm_ocr_engine():
+    """첫 사진 읽기가 느리지 않게, 글자 읽기 엔진도 서버가 켜질 때 미리 만든다(실패해도 서버는 계속 켜진다)."""
+    import asyncio
+
+    from app.services.ocr import get_engine
+
+    async def _warm():
+        try:
+            await asyncio.to_thread(get_engine, False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    asyncio.create_task(_warm())

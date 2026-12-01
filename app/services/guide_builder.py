@@ -10,6 +10,11 @@
 from __future__ import annotations
 
 import re
+
+MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞여 들어온 문단(<tbody> 등)
+TABLE_NOTE = "표로 된 내용은 여기에 옮기지 않았어요. 허가 원문이나 약사에게 확인해 주세요."
+EMERG_CUE_RE = re.compile(r"중지|중단|즉시|바로|응급|119|쇼크|아나필락시|호흡곤란|숨")  # 응급 카드에는 행동을 말하는 문장만
+EMERG_MAX_LEN = 200
 import xml.etree.ElementTree as ET
 
 from app.services.warning_split import _clean
@@ -54,11 +59,15 @@ def permit_paragraphs(xml_text: str | None) -> list[str]:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
         return []
-    out = []
+    out, had_table = [], False
     for p in root.iter("PARAGRAPH"):
         s = _clean("".join(p.itertext()))
-        if s:
+        if s and MARKUP_RE.search(s):
+            had_table = True  # 표 태그가 섞인 문단은 보여 주지 않고 한 줄로만 알린다
+        elif s:
             out.append(s)
+    if had_table:
+        out.append(TABLE_NOTE)
     return out
 
 
@@ -115,6 +124,8 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
             sec["storage"]["unavailable"] = UNAVAILABLE
         by_type: dict[str, list] = {t: [] for t in TYPE_ORDER}
         for w in it.get("warnings") or []:
+            if MARKUP_RE.search(w["sentence"] or ""):
+                continue
             if w["warning_type"] in by_type:
                 by_type[w["warning_type"]].append({
                     "text": w["sentence"], "article": w.get("article_title"),
@@ -144,13 +155,18 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
             "dur_note": ("이 약에 이어진 금기·주의 정보가 없어요. 안전하다는 뜻은 아니에요." if not dur else None),
             "status": it.get("status"),
         })
-    emergency = []  # 허가 원문 중 '중지하고 상의' 류 문장을 맨 위 응급 카드에 원문 그대로
+    emergency = []  # 허가 원문 중 '중지하고 상의' 류 문장을 맨 위 응급 카드에 원문 그대로(짧게: 약마다 1건, 전체 3건)
+    seen_em: set[str] = set()
     for it in out_items:
-        for w in it["warnings"]:
-            for sent in w["sentences"]:
-                if sent["emergency"]:
-                    emergency.append({"item_name": it["item_name"], "text": sent["text"],
-                                      "article": sent.get("article"), "ref": it["warnings_ref"]})
+        picked = [sent for w in it["warnings"] for sent in w["sentences"]
+                  if sent["emergency"] and EMERG_CUE_RE.search(sent["text"]) and len(sent["text"]) <= EMERG_MAX_LEN
+                  and sent["text"] not in seen_em]
+        picked.sort(key=lambda x: len(x["text"]))
+        for sent in picked[:1]:
+            seen_em.add(sent["text"])
+            emergency.append({"item_name": it["item_name"], "text": sent["text"],
+                              "article": sent.get("article"), "ref": it["warnings_ref"]})
+    emergency = emergency[:3]
     name_of = {it["item_seq"]: it["item_name"] for it in items}
     out_pairs = []
     for p in pairs:

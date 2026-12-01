@@ -41,6 +41,7 @@ class QualityVerdict:
 
 
 @lru_cache(maxsize=2)
+@lru_cache(maxsize=2)  # 모델을 호출마다 다시 불러오지 않는다(2026-12-01: 적용 누락을 고침)
 def get_engine(use_cls: bool = False) -> RapidOCR:
     return RapidOCR(params={
         "Rec.lang_type": LangRec.KOREAN,

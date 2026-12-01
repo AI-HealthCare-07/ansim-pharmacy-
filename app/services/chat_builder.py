@@ -16,6 +16,38 @@ SHOWN_BOUNDARY = ["BND-STOP", "BND-WHY"]
 MAX_SENTENCES_PER_ITEM = 3
 MAX_SENTENCE_LEN = 500
 MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞여 들어온 문장은 보여 주지 않는다(원문 정리는 build_drug_warnings에서)
+HEAD_RE = re.compile(r"^(?:\d{1,2}\)\s*[^\d:)]{1,40})+:\s*")  # 문장 앞에 붙은 표 제목 번호("13) 기계 조작 … :")
+NUM_RE = re.compile(r"\d{1,2}\)\s")
+MIN_SENT_LEN = 12
+
+
+def clean_sentence(sent: str) -> str | None:
+    """표가 글자로 섞여 앞에 번호 제목이 붙은 문장은 제목을 떼고, 조각만 남으면 쓰지 않는다(None)."""
+    t = sent.strip()
+    if NUM_RE.match(t):
+        t = HEAD_RE.sub("", t, count=1).strip()
+    if len(t) < MIN_SENT_LEN or NUM_RE.search(t) or t[0] in "·•-▪":
+        return None
+    return t
+
+
+TRIAL_RE = re.compile(r"임상\s*시험|위약|소아\s*환자|대상으로\s*한")  # 증상 안내에는 시험 결과 문장을 쓰지 않는다
+BRIEF_LEN = 220
+_SENT_SPLIT = re.compile(r"(?<=[.다])\s+")
+
+
+def brief(sent: str, limit: int = BRIEF_LEN) -> str:
+    """긴 문장은 문장 경계에서 앞부분만 보여 준다(전체는 근거 상세에 그대로 있다)."""
+    if len(sent) <= limit:
+        return sent
+    out = ""
+    for part in _SENT_SPLIT.split(sent):
+        if out and len(out) + len(part) + 1 > limit:
+            break
+        out = (out + " " + part).strip()
+    return out + " …" if out != sent else out
+
+
 SOURCE_PREFIX = "식약처 의약품 제품 허가정보 – "
 
 NO_EVIDENCE = ("올려 주신 약의 식약처 허가 문서에서 이 질문에 맞는 문구를 찾지 못했어요. "
@@ -47,12 +79,17 @@ VISIT_QUESTIONS = {
 # 질문 → 찾을 원문 (warning_type 또는 life_flag)
 HEADLINES = {  # 근거 문장이 있을 때만 쓰는 고정 안내(약사 확인 대상). 판단·권유는 허가 문서가 말하는 범위 안에서만.
     "GEN-ALCOHOL": "술에 관한 주의 문구가 있어요. 약을 먹는 동안 술은 마시기 전에 약사에게 먼저 확인하세요.",
-    "GEN-DROWSY": "졸음·어지러움 또는 운전 관련 주의 문구가 있어요. 졸리거나 어지러우면 운전이나 기계 조작은 피하고, 계속되면 의사·약사와 상의하세요.",
-    "GEN-SIDEEFF": "아래 증상이 나타나면 바로 의사·약사에게 알리세요. 숨쉬기 힘들거나 얼굴이 붓는 등 심하면 119에 전화하세요.",
+    "GEN-DROWSY": "졸리거나 어지러우면 운전·기계 조작은 쉬세요. 계속되면 약사에게 물어보세요.",
+    "GEN-SIDEEFF": "숨쉬기 힘들거나 얼굴이 붓는 등 심하면 바로 119에 전화하세요. 그 밖에 이상하면 약사에게 알리세요.",
     "GEN-PREG": "임신·수유 중이면 먹기 전에 의사·약사에게 꼭 알려 주세요.",
     "GEN-HOWTO": "먹는 시간과 횟수는 처방전과 복약 시간표를 따르세요. 아래는 허가 문서의 용법 원문이에요.",
     "FREE": "질문과 가까운 허가 문서의 문장을 찾았어요. 내 상황에 맞는지는 약사에게 확인하세요.",
 }
+PER_DRUG = {  # 약마다 한 줄 요약: (허가 문서에 문구 있음, 없음)
+    "GEN-DROWSY": ("졸음·어지러움 주의 문구가 있어요", "허가 문서에서 찾지 못했어요. 졸리면 약사에게 물어보세요"),
+    "GEN-PREG": ("임신·수유 관련 문구가 있어요", "허가 문서에서 찾지 못했어요. 약사에게 물어보세요"),
+}
+PAREN_RE = re.compile(r"\(.*?\)")
 EVIDENCE_LABEL = "근거 (식약처 허가 문서 원문)"
 
 WARN_RULES = {
@@ -81,8 +118,11 @@ def select_presets(presets: list[dict], flags: dict) -> dict:
     return {"general": gen[:SHOWN_GENERAL + 2], "boundary": bnd, "situations": sit}
 
 
-def _cite(cites: list[dict], item_name: str, quoted: str) -> int:
-    title = SOURCE_PREFIX + item_name
+EASY_PREFIX = "식약처 e약은요 – "
+
+
+def _cite(cites: list[dict], item_name: str, quoted: str, prefix: str = SOURCE_PREFIX) -> int:
+    title = prefix + item_name
     for c in cites:
         if c["source_title"] == title and c["quoted_text"] == quoted:
             return c["ref_no"]
@@ -122,24 +162,30 @@ def answer_preset(code: str, items: list[dict]) -> dict:
     rule = WARN_RULES.get(code)
     if not rule:
         return _result("NO_EVIDENCE", NOT_READY)
-    cites, lines = [], []
+    cites, lines, per = [], [], []
     for it in items:
         cand = []
         for w in it.get("warnings") or []:
             hit = (rule.get("flags") and set(w.get("life_flags") or []) & rule["flags"]) \
                 or (rule.get("types") and w["warning_type"] in rule["types"]) \
                 or (rule.get("emergency") and w.get("is_emergency"))
-            sent = w["sentence"]
-            if hit and len(sent) <= MAX_SENTENCE_LEN and not MARKUP_RE.search(sent):
+            sent = clean_sentence(w["sentence"]) if hit else None
+            if sent and rule.get("emergency") and TRIAL_RE.search(sent):
+                sent = None
+            if sent and len(sent) <= MAX_SENTENCE_LEN and not MARKUP_RE.search(sent):
                 cand.append((0 if w.get("is_emergency") else 1, len(sent), sent))
         cand.sort(key=lambda c: (c[0], c[1]))  # 중지·상담 문구 먼저, 짧은 문장 먼저
         picked = list(dict.fromkeys(c[2] for c in cand))[:MAX_SENTENCES_PER_ITEM]
+        per.append((PAREN_RE.sub("", it["item_name"]).strip(), bool(picked)))
         if picked:
             refs = " ".join(f"[{_cite(cites, it['item_name'], s)}]" for s in picked)
-            lines.append(f"{it['item_name']}: " + " ".join(picked) + " " + refs)
+            lines.append(f"{it['item_name']}: " + " ".join(brief(x) for x in picked) + " " + refs)
     if not lines:
         return _result("NO_EVIDENCE", NO_EVIDENCE, follow=["SIT-OTHERDRUG"], headline="이 질문은 허가 문서에서 확인할 수 없어요. 약사에게 물어보세요.")
-    return _result("ANSWERED", "\n".join(lines), cites=cites, headline=HEADLINES[code],
+    head = HEADLINES[code]
+    if code in PER_DRUG:
+        head += "\n" + "\n".join(f"· {n}: {PER_DRUG[code][0 if ok else 1]}" for n, ok in per)
+    return _result("ANSWERED", "\n".join(lines), cites=cites, headline=head,
                    follow=[c for c in ("GEN-DROWSY", "GEN-SIDEEFF") if c != code][:2])
 
 
@@ -203,6 +249,12 @@ def meal_decision(it: dict) -> tuple[str, list[str], list[str]]:
     w = _meal_word(tt) if tt else None
     if w:
         return f"{name}: 처방전 기준 {tt}에 드세요.", [f"{name}: 처방전에 '{tt}'이라고 적혀 있어요."], []
+    easy = (it.get("easy_use") or "").strip()
+    easy_sents = meal_sentences([easy]) if easy and not MARKUP_RE.search(easy) else []
+    for sent in easy_sents:  # e약은요(쉬운 말, 일반의약품만 있음)
+        w = _meal_word(sent)
+        if w and not AVOID_RE.search(sent):
+            return f"{name}: {w}에 드세요. 식약처 쉬운 설명에 나와 있어요. 처방전의 안내가 우선이에요.", [f"{name}: {sent}"], [sent]
     sents = meal_sentences(it.get("ud") or [])
     for sent in sents:
         w = _meal_word(sent)
@@ -239,7 +291,8 @@ def answer_decision(code: str, items: list[dict]) -> dict:
         else:
             head, ev, quotes = meal_decision(it)
         heads.append(head)
-        refs = " ".join(f"[{_cite(cites, it['item_name'], q)}]" for q in quotes)
+        easy_txt = it.get("easy_use") or ""
+        refs = " ".join(f"[{_cite(cites, it['item_name'], q, EASY_PREFIX if q in easy_txt else SOURCE_PREFIX)}]" for q in quotes)
         if ev:
             evidence.append(" ".join(ev) + (" " + refs if refs else ""))
     follow = ["GEN-DROWSY", "GEN-SIDEEFF"] if code == "GEN-ALCOHOL" else ["GEN-SIDEEFF"]

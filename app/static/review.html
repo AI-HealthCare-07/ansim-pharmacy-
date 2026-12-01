@@ -54,7 +54,7 @@ table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table
 <section id="chat" class="hide"></section>
 
 <script>
-const API="/api/v1";let DOC=null;let TIMING="";const RETRIED=new Map();
+const API="/api/v1";let DOC=null;let TIMING="";const RETRIED=new Map();const LOOSE=new Map();
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const msg=t=>$("#msg").textContent=t;
@@ -109,7 +109,7 @@ function card(it){
   const name=sel?sel.item_name:"연결 안 됨";
   const tag=it.confirmed_by===null&&it.matched_item_seq?"미리 선택":it.confirmed_by==="AUTO"?"자동 확인":it.confirmed_by==="USER"?"내가 확인":it.confirmed_by==="UNKNOWN"?"잘 모르겠어요":"확인 필요";
   const head=`<h2>${esc(it.drug_name)} <span class="tag">${tag}</span></h2>
-    <div class="note">연결된 약: ${esc(name)}${sel&&sel.ingredient?" · 성분: "+esc(sel.ingredient):" · 성분명을 확인할 수 없어요"}</div>`+(sel?"":`<div class="note">${RETRIED.get(it.item_id)||""}${it.official_status?esc(it.official_status.note)+" 오래된 문서라면 지금은 약 정보를 확인할 수 없어요.":"우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요."} 약사에게 확인해 주세요.</div>`);
+    <div class="note">연결된 약: ${esc(name)}${sel&&sel.ingredient?" · 성분: "+esc(sel.ingredient):" · 성분명을 확인할 수 없어요"}</div>${LOOSE.get(it.item_id)?`<div class="note">⚠ ${esc(LOOSE.get(it.item_id))}</div>`:""}`+(sel?"":`<div class="note">${RETRIED.get(it.item_id)||""}${it.official_status?esc(it.official_status.note)+" 오래된 문서라면 지금은 약 정보를 확인할 수 없어요.":"우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요."} 약사에게 확인해 주세요.</div>`);
   const body=`${statusHtml(it)}<div class="note">${it.dose_per_time||""}${it.dose_unit||""} · 하루 ${it.times_per_day||"?"}회 · ${it.total_days||"?"}일</div>`;
   let cands="";const pick0=!!it.matched_item_seq;
   {
@@ -130,7 +130,7 @@ function card(it){
     unk.disabled=true;unk.textContent="사진을 한 번 더 읽는 중…";
     let rr=null;
     try{const r=await j(API+`/documents/${DOC}/items/${it.item_id}/reread`,{method:"POST"});rr=r;
-      if(r.found){await load();return}
+      if(r.found){if(r.loose)LOOSE.set(it.item_id,"이름이 가장 비슷한 약("+(r.chosen_name||"")+")으로 자동 선택했어요. 맞는지 확인하고, 아니면 취소해서 다시 고르세요.");await load();return}
     }catch(e){}
     RETRIED.set(it.item_id,rr&&rr.reason==="NO_PHOTO"?"다시 읽을 사진이 없어서 약 이름으로 자동 선택만 한 번 더 해 봤지만 ":"사진을 다시 읽어 봤지만 ");
     patch({unknown:true});};
@@ -162,9 +162,10 @@ function more(list,render,n=5){
   return head+(rest.length?`<details class="more"><summary>나머지 ${rest.length}개 더 보기</summary>${rest.map(render).join("")}</details>`:"")}
 function permitHtml(it){
   const S=it.sections,u=x=>x.unavailable?`<div class="note">${esc(x.unavailable)}</div>`:"";
-  const warn=it.warnings.map(w=>w.sentences.length
-    ?`<details class="more"><summary>${esc(w.label)} <span class="tag">${w.sentences.length}</span></summary>${more(w.sentences,s=>`<div class="sent${s.emergency?" em":""}">${esc(s.text)}${refs(it.warnings_ref)}</div>`)}</details>`
-    :`<div class="note">${esc(w.label)}: ${esc(w.empty_note)}</div>`).join("");
+  const hasW=it.warnings.some(w=>w.sentences.length);
+  const warn=(hasW?it.warnings.filter(w=>w.sentences.length).map(w=>
+    `<details class="more"><summary>${esc(w.label)} <span class="tag">${w.sentences.length}</span></summary>${more(w.sentences,s=>`<div class="sent${s.emergency?" em":""}">${esc(s.text)}${refs(it.warnings_ref)}</div>`)}</details>`).join("")
+    :`<div class="note">허가 문서에서 찾은 주의 문구가 없어요. 몸이 이상하면 약사에게 물어보세요.</div>`);
   return `<div class="sec"><h3>어디에 쓰는 약인가요</h3>${paras(S.efficacy.paragraphs,S.efficacy.ref)}${u(S.efficacy)}</div>
   <div class="sec"><h3>어떻게 먹나요</h3>${paras(S.usage.paragraphs,S.usage.ref)}${u(S.usage)}</div>
   <div class="sec"><h3>보관 방법</h3>${S.storage.text?`<div class="sent">${esc(S.storage.text)}${refs(S.storage.ref)}</div>`:u(S.storage)}</div>
@@ -242,7 +243,9 @@ async function openSchedule(){try{
     ${t.columns.length?`<div class="card"><h2>알림 받기</h2><p class="note">위 표의 시각(바꾼 시각이 있으면 그 시각)으로 캘린더 알림 파일을 만들어요. 파일을 열면 휴대폰·컴퓨터 캘린더에 매일 알림이 등록돼요. 알림에는 약 이름이 들어가지 않고 "복약 시각이에요"만 표시돼요. 파일은 서버에 저장되지 않고 내 기기로만 내려받아요. 캘린더에 넣으면 그 캘린더의 동기화 설정을 따라요. 표의 시각은 예시이니, 처방 안내와 다르면 시각을 먼저 바꿔 주세요.</p><button class="btn" id="dlIcs">알림 파일(.ics) 받기</button> <button class="btn sub" id="onNt">이 화면에서 알림 켜기</button> <button class="btn sub" id="tstNt">10초 뒤 테스트 알림</button><p class="note" id="ntMsg">화면에서 켜는 알림은 이 화면(브라우저)이 열려 있을 때만 와요. 앱을 닫아도 오는 알림은 이후에 추가할 예정이에요.</p></div>`:""}
     ${r.unscheduled.length?`<div class="card warn"><h2>칸에 나누지 못한 약</h2>${r.unscheduled.map(u=>`<div class="sent"><b>${esc(u.drug_name)}</b><div class="note">${esc(u.reason)}</div></div>`).join("")}</div>`:""}`;
   const dl=$("#dlIcs");if(dl)dl.onclick=()=>{
-    const pad=n=>String(n).padStart(2,"0"),base=t.start_date?new Date(t.start_date+"T00:00:00"):new Date();
+    const pad=n=>String(n).padStart(2,"0"),today=new Date();today.setHours(0,0,0,0);
+    const sd=t.start_date?new Date(t.start_date+"T00:00:00"):today,base=sd<today?today:sd;  // 처방일이 지났으면 오늘부터(지난 날짜의 알림은 울리지 않는다)
+    const shifted=sd<today;
     const last=t.rows.length?t.rows[t.rows.length-1]:null;const out=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//안심약국//복약 시각//KO","CALSCALE:GREGORIAN"];
     const stamp=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z";let k=0;
     t.rows.forEach(w=>t.columns.forEach(c=>{if(!c.example_time||!w.cells[c.key].length)return;
@@ -252,7 +255,8 @@ async function openSchedule(){try{
         `RRULE:FREQ=DAILY;COUNT=${w.day_to-w.day_from+1}`,`SUMMARY:복약 시각이에요`,`DESCRIPTION:안심약국 복약 시간표를 확인하세요. 정확한 복용은 처방 안내를 따르세요.`,
         "BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:복약 시각이에요","TRIGGER:PT0M","END:VALARM","END:VEVENT")}));
     out.push("END:VCALENDAR");const b=new Blob([out.join("\r\n")],{type:"text/calendar"});const a=document.createElement("a");
-    a.href=URL.createObjectURL(b);a.download="안심약국_복약알림.ics";a.click()};
+    a.href=URL.createObjectURL(b);a.download="안심약국_복약알림.ics";a.click();
+    if(shifted&&$("#ntMsg"))$("#ntMsg").textContent="처방일이 지나서 오늘부터 알림을 만들었어요. 파일을 열어 캘린더에 추가하세요."};
   const ntShow=m=>{try{new Notification("안심약국",{body:m})}catch(e){}$("#ntMsg").textContent=m};
   const ntAsk=async()=>{if(!("Notification" in window)){$("#ntMsg").textContent="이 브라우저는 화면 알림을 지원하지 않아요. 알림 파일(.ics)을 써 주세요.";return false}
     if(Notification.permission!=="granted")await Notification.requestPermission();
@@ -287,14 +291,14 @@ async function openChat(){try{
   const thread=$("#thread");
   const bubble=r=>{const a=r.assistant,refusal=a.is_refusal;
     const lines=esc(a.content).split("\n").map(l=>`<div class="sent">${l}</div>`).join("");
-    const body=a.headline?`${a.headline.split("\n").map(h=>`<div class="sent" style="font-size:1.15em;font-weight:600">${esc(h)}</div>`).join("")}${a.answer_status==="ANSWERED"?`<div class="note" style="margin-top:12px">근거 (식약처 허가 문서 원문)</div>${lines}`:lines}`:lines;
+    const body=a.headline?`${a.headline.split("\n").map(h=>`<div class="sent" style="font-size:1.15em;font-weight:600">${esc(h)}</div>`).join("")}${a.answer_status==="ANSWERED"&&!a.content.startsWith("근거로 보여 줄 문장이 없어요")?`<details style="margin-top:12px"><summary class="note">근거 보기 (식약처 허가 문서 원문)</summary>${lines}</details>`:lines}`:lines;
     const cites=a.citations.length?`<details><summary>근거 ${a.citations.length}건</summary>${a.citations.map(x=>`<div class="note">[${x.ref_no}] ${esc(x.source_title)}<div>${esc(x.quoted_text)}</div></div>`).join("")}</details>`:"";
     const vq=a.visit_questions?`<div class="card"><b>병원·약국에 물어볼 질문</b>${a.visit_questions.map(q=>`<div class="sent">· ${esc(q)}</div>`).join("")}<button class="btn sub cp">복사</button></div>`:"";
     const fu=a.follow_up_presets.filter(x=>Q[x]).length?`<div class="note">이어서 물어보기</div>${chips(a.follow_up_presets.filter(x=>Q[x]).map(x=>({preset_code:x,question_text:Q[x]})))}`:"";
     return `<div class="card" style="text-align:right"><b>${esc(r.question_text)}</b></div>
-      <div class="card ${refusal?"warn":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약국"}</h2>${body}${cites}${vq}${fu}
+      <div class="card ${refusal?"warn":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약국"}${a.ai_generated?` <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 근거에서 확인하세요.">[AI 작성]</span>`:""}</h2>${body}${cites}${vq}${fu}
       ${a.skipped_note?`<div class="note">⚠ ${esc(a.skipped_note)}</div>`:""}<div class="note">${esc(a.disclaimer)}</div></div>`};
-  const showSum=r=>{if(!r.summary)return;$("#sumBox").innerHTML=`<div class="card"><h2>이전 대화 요약</h2>${esc(r.summary).split("\n").map(l=>`<div class="sent">${l}</div>`).join("")}<div class="note">질문이 10개를 넘어서 간추렸어요. 답의 내용은 위 대화에서 확인하세요.</div></div>`};
+  const showSum=r=>{if(!r.summary)return;$("#sumBox").innerHTML=`<div class="card"><h2>이전 대화 요약</h2>${esc(r.summary).split("\n").map(l=>`<div class="sent">${l}</div>`).join("")}<div class="note">대화가 길어져서 간추렸어요. 답의 내용은 위 대화에서 확인하세요.</div></div>`};
   const ask=async code=>{try{const r=await j(API+`/chat/sessions/${c.session_id}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({preset_code:code})});
     const d=document.createElement("div");d.innerHTML=bubble(r);thread.append(d);wire(d);showSum(r);d.scrollIntoView({behavior:"smooth",block:"start"})}catch(e){alert(e.message)}};
   const sendFree=async()=>{const inp=$("#freeQ"),t=inp.value.trim();if(!t)return;const b=$("#sendQ");b.disabled=true;b.textContent="찾는 중… (처음엔 몇 초 걸려요)";

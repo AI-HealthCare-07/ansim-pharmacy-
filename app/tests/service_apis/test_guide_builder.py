@@ -77,3 +77,10 @@ def test_dur_item_labels_and_duplicates():
     assert out[1]["text"] is None and out[1]["remark"] is None and out[2]["text"] is None and out[2]["remark"]
     assert "약사" in g["items"][0]["dur_no_text_note"]
     assert assemble_guide([_item("1", "가정", dur_items=d[:1])], [])["items"][0]["dur_no_text_note"] is None
+
+
+def test_permit_paragraphs_drops_table_markup():
+    from app.services.guide_builder import permit_paragraphs, TABLE_NOTE
+    xml = "<DOC><PARAGRAPH>하루 1회 드세요.</PARAGRAPH><PARAGRAPH>&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;CLcr&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;</PARAGRAPH></DOC>"
+    out = permit_paragraphs(xml)
+    assert out[0] == "하루 1회 드세요." and out[-1] == TABLE_NOTE and not any("<" in x for x in out)

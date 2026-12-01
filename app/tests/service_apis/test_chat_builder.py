@@ -79,3 +79,38 @@ def test_empty_stomach_is_concrete_and_asks_get_visit_questions():
     r = answer_preset("GEN-HOWTO", items)
     assert "빈속" in r["headline"].splitlines()[0]
     assert len(r["visit_questions"]) == 2 and r["visit_questions"][1].startswith("나:")
+
+
+def test_clean_sentence_strips_table_heading_and_drops_fragments():
+    from app.services.chat_builder import clean_sentence
+    assert clean_sentence("4) 안질환 11) 감염 흔하게: 피로") is None
+    assert clean_sentence("13) 기계 조작 및 운전에 대한 영향 10) 심한 부상 : 이 약은 졸음을 유발할 수 있으며 운전에 주의한다") \
+        == "이 약은 졸음을 유발할 수 있으며 운전에 주의한다"
+    assert clean_sentence("졸음이 나타날 수 있으므로 운전에 주의하십시오.") == "졸음이 나타날 수 있으므로 운전에 주의하십시오."
+
+
+def test_brief_cuts_long_sentence_at_boundary_and_bullet_fragment_dropped():
+    from app.services.chat_builder import brief, clean_sentence
+    long = "운전에 주의한다. " + "또한 저혈당에 대하여 충분히 주의시킨다. " * 20
+    b = brief(long.strip())
+    assert b.startswith("운전에 주의한다.") and len(b) < 260 and b.endswith("…")
+    assert brief("짧은 문장이다.") == "짧은 문장이다."
+    assert clean_sentence("· 정신질환 : 식욕부진 활력징후 및 심전도 시타글립틴과 메트포르민의 초기 요법") is None
+
+
+def test_howto_prefers_easy_use_text():
+    from app.services.chat_builder import answer_preset
+    items = [{"item_seq": "1", "item_name": "지르텍정", "timing_text": None, "ud": [],
+              "easy_use": "이 약은 식후에 물과 함께 드십시오.", "warnings": []}]
+    a = answer_preset("GEN-HOWTO", items)
+    assert a["answer_status"] == "ANSWERED" and "식후" in a["headline"]
+    assert a["citations"][0]["source_title"].startswith("식약처 e약은요")
+
+
+def test_easy_words_validate_guards():
+    from app.services.easy_words import validate
+    src = "졸음을 일으킬 수 있으므로 운전을 하지 마십시오."
+    assert validate("· 리리카: 졸음이 올 수 있어요. 운전은 하지 마세요.", ["리리카"], src)
+    assert validate("· 리리카: 3시간 뒤에 드세요.", ["리리카"], src) is None      # 원문에 없는 숫자
+    assert validate("· 리리카: 괜찮아요.", ["리리카"], src) is None               # 허락 표현
+    assert validate("리리카: 졸려요.", ["리리카"], src) is None                    # 형식

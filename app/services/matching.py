@@ -24,6 +24,8 @@ from tortoise.transactions import in_transaction
 
 AUTO_NAME_MIN = 0.3      # EDI로 찾은 약 이름이 OCR 이름과 이 값 미만으로 닮으면 숫자 오독으로 보고 자동 확인에서 뺀다
 PRESELECT_MIN = 0.7      # 이름 검색 1등이 이 점수 이상이어야 미리 선택
+LOOSE_MIN = 0.45         # [잘 모르겠어요]를 눌렀을 때만 쓰는 느슨한 기준(2026-12-01): 1등이 이 점수 이상이고
+LOOSE_GAP = 0.05         # 2등과 이 값 이상 차이 나면 자동으로 고른다(화면에 어떤 약으로 골랐는지 알리고 다시 고를 수 있게 한다)
 PRESELECT_GAP = 0.15     # 1등과 2등의 점수 차이가 이 값 이상이어야 미리 선택
 MAX_CANDIDATES = 3
 
@@ -99,6 +101,27 @@ def _cand(r: dict, score: float, edi_match: bool = False) -> dict:
         "ingredient": r["ingredient"], "has_ingr_code": bool(r["has_ingr_code"]),
         "score": round(float(score), 3), "edi_match": edi_match,
     }
+
+
+async def match_loose(conn, name: str) -> dict | None:
+    """[잘 모르겠어요] 용. 엄격한 규칙으로 못 찾았을 때 이름이 가장 닮은 약 하나를 고른다. 못 고르면 None."""
+    name = (name or "").strip()
+    if len(name) < 2:
+        return None
+    cands, seen = [], set()
+    for r in await conn.execute_query_dict(SQL_NAME, [name]):
+        c = _cand(r, r["score"])
+        if c["item_seq"] not in seen:
+            seen.add(c["item_seq"])
+            cands.append(c)
+    cands.sort(key=lambda c: -c["score"])
+    if not cands or cands[0]["score"] < LOOSE_MIN:
+        return None
+    if len(cands) > 1 and cands[0]["score"] - cands[1]["score"] < LOOSE_GAP:
+        return None
+    c = {**cands[0], "loose_match": True}
+    return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": c["score"],
+            "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO", "loose": True}
 
 
 async def match_one(conn, drug: dict) -> dict:

@@ -153,8 +153,12 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
 
     from app.services.ocr import judge_quality, run_ocr
 
+    import logging
+    import time
+    t0 = time.perf_counter()
     try:
         res = await run_in_threadpool(run_ocr, str(path))
+        logging.getLogger("uvicorn.error").warning("시간: 글자 읽기 %.1f초", time.perf_counter() - t0)
         v = judge_quality(res)
     except Exception:
         await repo.update_ocr_quality(document_id, "FAILED", None, None, "OCR_FAILED")

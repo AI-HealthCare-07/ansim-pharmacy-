@@ -22,7 +22,7 @@ from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services.documents import UPLOAD_ROOT
 from app.services.inactive_status import official_status
 from app.services.ingredient_status import decide, describe_dur_direct, describe_kind
-from app.services.matching import SQL_NAME, SQL_SELECT_ITEMS, match_loose, match_one
+from app.services.matching import SQL_NAME_INGR, ingredient_base, SQL_NAME, SQL_SELECT_ITEMS, match_loose, match_one
 from app.services.reread import find_by_reread
 
 review_router = APIRouter(prefix="/documents", tags=["documents-review"])
@@ -228,7 +228,12 @@ async def reread_item(document_id: uuid.UUID, item_id: int):
 # ---------------------------------------------------------------- R1
 @drug_router.get("/search")
 async def search_drugs(q: str = Query(..., min_length=2, max_length=60)):
-    rows = await connections.get("default").execute_query_dict(SQL_NAME, [q.strip()])
+    conn = connections.get("default")
+    rows = await conn.execute_query_dict(SQL_NAME, [q.strip()])
+    if not rows:  # 성분명으로 찾기(예: 디멘히드리네이트 -> 보나링에이정(디멘히드리네이트))
+        base = ingredient_base(q) or (q.strip() if len(q.strip()) >= 4 else None)
+        for x in (await conn.execute_query_dict(SQL_NAME_INGR, [base]) if base else []):
+            rows.append({**x, "score": 0.8})
     seen, out = set(), []
     for r in rows:
         if r["item_seq"] in seen:

@@ -302,3 +302,39 @@ def answer_decision(code: str, items: list[dict]) -> dict:
     visit = [f"{n}: {topic} 알려 주세요." for n in ask] or None
     return _result("ANSWERED", "\n".join(evidence) or "근거로 보여 줄 문장이 없어요.", cites=cites, follow=follow,
                    headline="\n".join(heads), visit=visit)
+
+
+def answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
+    res = _answer_pairs(items, pairs)
+    if any(i.get("anticancer") for i in items):  # 항암제: 병용 요법 승인 기준은 이 서비스가 확인하지 못한다
+        from app.services.guide_builder import ANTICANCER_NOTE
+        res["headline"] = (res["headline"] or "") + "\n" + ANTICANCER_NOTE
+        res["visit_questions"] = (res["visit_questions"] or []) + ["함께 쓰는 약의 조합이 건강보험에서 승인된 병용 요법인지 알려 주세요."]
+    if any(i.get("rare") for i in items):
+        from app.services.guide_builder import RARE_NOTE
+        res["headline"] = (res["headline"] or "") + "\n" + RARE_NOTE
+    return res
+
+
+def _answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
+    """처방 약과 직접 추가한 약을 합친 목록에서 식약처 고시의 병용 금기 조합을 원문 그대로 보여 준다(2026-12-02).
+    pairs: [{item_seq_a, item_seq_b, prohbt_content, remark}]"""
+    name = {i["item_seq"]: PAREN_RE.sub("", i["item_name"]).strip() for i in items}
+    follow = ["SIT-OTHERDRUG"]
+    visit = ["지금 먹는 다른 약·영양제와 함께 먹어도 되는지 알려 주세요."]
+    if len(items) < 2:
+        return _result("ANSWERED", "약이 하나라서 함께 먹는 약의 조합은 확인할 수 없어요. 다른 약이 있으면 안내서에서 '다른 약이 있어요'로 추가해 보세요.",
+                       follow=follow, visit=visit,
+                       headline="약이 하나라서 함께 먹는 약의 조합은 확인할 수 없어요. 다른 약이 있으면 약사에게 꼭 알려 주세요.")
+    if not pairs:
+        return _result("ANSWERED", "올려 주신 약(추가한 약 포함)끼리는 식약처 금기·주의 정보에서 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요.",
+                       follow=follow, visit=visit,
+                       headline="올려 주신 약끼리는 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요. 처방에 없는 약·영양제는 약사에게 확인하세요.")
+    cites, lines = [], []
+    for p in pairs:
+        a, b = name.get(p["item_seq_a"], p["item_seq_a"]), name.get(p["item_seq_b"], p["item_seq_b"])
+        quoted = (p.get("prohbt_content") or "").strip() or "식약처 고시에 함께 복용 금기 조합으로 올라 있어요."
+        n = _cite(cites, f"함께 복용 금기 ({a} + {b})", quoted, prefix="식약처 고시 의약품 적정사용(DUR) 정보 – ")
+        lines.append(f"· {a} + {b}: 함께 먹으면 안 되는 조합으로 올라 있어요. [{n}]")
+    return _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=visit,
+                   headline="함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.")

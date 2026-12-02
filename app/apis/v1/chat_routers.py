@@ -14,10 +14,10 @@ from tortoise import connections
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services import easy_words, retrieval
 AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
-from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_preset, build_summary, select_presets
+from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_pairs, answer_preset, build_summary, select_presets
 from app.services.chat_safety import EMERGENCY_TEXT, MAX_LEN, PII_REFUSAL, classify, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
-from app.services.guide_builder import DISCLAIMER, permit_paragraphs
+from app.services.guide_builder import DISCLAIMER, is_anticancer, permit_paragraphs
 
 chat_router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -31,6 +31,7 @@ SELECT warning_type, sentence, life_flags, is_emergency
   FROM drug_warnings WHERE item_seq = $1::item_seq_t ORDER BY article_seq, sentence_seq
 """
 SQL_UD = "SELECT ud_doc_data AS ud FROM medicine_permit_detail WHERE item_seq = $1"
+SQL_PAIRS = "SELECT * FROM fn_dur_pairs_for_items($1::text[])"
 
 
 SQL_SKIPPED = """
@@ -47,32 +48,65 @@ async def _skipped_note(conn, document_id) -> tuple[list[str], str | None]:
     return names, f"{len(names)}개 약({', '.join(names)})은 연결하지 못했거나 안내에서 빼서 이 답에 들어 있지 않아요. 이 약들은 약사에게 확인하세요."
 
 
+async def _answer(conn, code: str, items: list[dict]) -> dict:
+    """버튼·키워드 질문의 답. 병용 질문만 DUR 조합을 따로 조회한다."""
+    if code == "GEN-INTERACT":
+        seqs = [i["item_seq"] for i in items]
+        pairs = await conn.execute_query_dict(SQL_PAIRS, [seqs]) if len(seqs) >= 2 else []
+        return answer_pairs(items, pairs)
+    return answer_preset(code, items)
+
+
 class SessionIn(BaseModel):
     document_id: uuid.UUID
+    extra_item_seqs: list[str] = []   # 안내서에서 직접 추가한 다른 약(저장하지 않고 요청마다 받는다)
 
 
 class MessageIn(BaseModel):
     preset_code: str | None = None
     content: str | None = None
+    extra_item_seqs: list[str] = []
 
 
 def _err(code: str, msg: str, status: int = 404):
     return JSONResponse(status_code=status, content={"error_code": code, "message": msg})
 
 
-async def _load_items(conn, document_id) -> list[dict]:
+SEQ_RE = re.compile(r"^\d{6,12}$")
+
+
+async def _item_dict(conn, item_seq: str, item_name: str, timing_text, added: bool = False) -> dict:
+    ud = await conn.execute_query_dict(SQL_UD, [item_seq])
+    easy = await conn.execute_query_dict(
+        "SELECT use_method_qesitm FROM medicines WHERE item_seq = $1::item_seq_t", [item_seq])
+    cls = await conn.execute_query_dict("SELECT class_no, class_name FROM medicines WHERE item_seq = $1::item_seq_t", [item_seq])
+    try:
+        fl = await conn.execute_query_dict("SELECT rare_drug_yn, atc_code FROM medicine_permit_flags WHERE item_seq = $1", [item_seq])
+    except Exception:  # noqa: BLE001
+        fl = []
+    fl = fl[0] if fl else {}
+    return {"item_seq": item_seq, "item_name": item_name, "timing_text": timing_text, "added": added,
+            "anticancer": (bool(cls) and is_anticancer(cls[0]["class_no"], cls[0]["class_name"], fl.get("atc_code"))) or is_anticancer(None, None, fl.get("atc_code")),
+            "rare": fl.get("rare_drug_yn") == "Y",
+            "easy_use": (easy[0]["use_method_qesitm"] or "").strip() if easy else "",
+            "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
+            "warnings": await conn.execute_query_dict(SQL_WARN, [item_seq])}
+
+
+async def _load_items(conn, document_id, extra_seqs: list[str] | None = None) -> list[dict]:
     items, seen = [], set()
     for r in await conn.execute_query_dict(SQL_ITEMS, [document_id]):
         if r["item_seq"] in seen:
             continue
         seen.add(r["item_seq"])
-        ud = await conn.execute_query_dict(SQL_UD, [r["item_seq"]])
-        easy = await conn.execute_query_dict(
-            "SELECT use_method_qesitm FROM medicines WHERE item_seq = $1::item_seq_t", [r["item_seq"]])
-        items.append({"item_seq": r["item_seq"], "item_name": r["item_name"], "timing_text": r["timing_text"],
-                      "easy_use": (easy[0]["use_method_qesitm"] or "").strip() if easy else "",
-                      "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
-                      "warnings": await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])})
+        items.append(await _item_dict(conn, r["item_seq"], r["item_name"], r["timing_text"]))
+    for q in (extra_seqs or [])[:8]:  # 직접 추가한 다른 약: 번호 형식만 받아 이름은 DB에서 찾는다
+        if not SEQ_RE.match(q or "") or q in seen:
+            continue
+        m = await conn.execute_query_dict("SELECT item_name FROM medicines WHERE item_seq = $1::item_seq_t", [q])
+        if m:
+            seen.add(q)
+            items.append(await _item_dict(conn, q, m[0]["item_name"], None, added=True))
     return items
 
 
@@ -83,7 +117,7 @@ async def create_session(body: SessionIn):
         "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2", [body.document_id, DEMO_USER_ID])
     if not doc:
         return _err("NOT_FOUND", "문서를 찾을 수 없어요.")
-    items = await _load_items(conn, body.document_id)
+    items = await _load_items(conn, body.document_id, body.extra_item_seqs)
     if not items:
         return _err("NO_MEDICINE", "연결된 약이 없어서 상담을 시작할 수 없어요. 약을 먼저 확인해 주세요.", 409)
     life = {f for it in items for w in it["warnings"] for f in (w["life_flags"] or [])}
@@ -113,7 +147,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
         "SELECT document_id FROM chat_sessions WHERE session_id = $1 AND user_id = $2", [session_id, DEMO_USER_ID])
     if not ses:
         return _err("NOT_FOUND", "대화방을 찾을 수 없어요.")
-    items = await _load_items(conn, ses[0]["document_id"])
+    items = await _load_items(conn, ses[0]["document_id"], body.extra_item_seqs)
     mode, preset, counts = "PRESET", body.preset_code, {}
     if preset:
         pq = await conn.execute_query_dict(
@@ -121,7 +155,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
         if not pq:
             return _err("NOT_FOUND", "없는 질문이에요.")
         question = pq[0]["question_text"]
-        ans = answer_preset(preset, items)
+        ans = await _answer(conn, preset, items)
     else:
         mode = "FREE_TEXT"
         raw = (body.content or "").strip()
@@ -140,7 +174,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
             ans = answer_preset(sf["preset"], items)
             ans["safety_rule_hit"] = sf["rule"]
         elif route_topic(question):  # 버튼 질문과 같은 뜻이면 같은 원문 답으로 연결
-            ans = answer_preset(route_topic(question), items)
+            ans = await _answer(conn, route_topic(question), items)
         else:
             ans = answer_free(await asyncio.to_thread(retrieval.rank, question, retrieval.build_passages(items)))
     import logging

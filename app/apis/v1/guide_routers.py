@@ -1,19 +1,24 @@
-"""안내서 API(12/4 시연판): 확인한 약의 공식 자료 원문을 모아 보여 준다. AI·모델 호출 없음.
+"""안내서 API(12/4 시연판): 확인한 약의 공식 자료 원문을 모아 보여 준다. 안내서 본문은 AI 없이 규칙만, '쉬운 약 설명'(/guide/easy)만 AI가 쉬운 말로 옮긴다.
 
 - G2 상당: GET /documents/{document_id}/guide  (저장 없이 그때그때 조립. guides 테이블·AI 풀어쓰기는 12/4 이후)
 - 확인(약 연결)이 끝난 줄만 쓴다: matched_item_seq 있음, 'AI 안내 제외'가 아님.
 """
 from __future__ import annotations
 
+import json
+import re
+import time
 import uuid
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from tortoise import connections
 
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.apis.v1.review_routers import medicine_status
-from app.services.guide_builder import assemble_guide
+from app.services import easy_words
+from app.services.guide_builder import assemble_guide, is_anticancer
 from app.services.inactive_status import official_status
 from app.services.guide_builder import permit_paragraphs
 from app.services.schedule_builder import build_schedule, build_table
@@ -21,11 +26,11 @@ from app.services.schedule_builder import build_schedule, build_table
 guide_router = APIRouter(prefix="/documents", tags=["guides"])
 
 SQL_ITEMS = """
-SELECT item_id, line_no, drug_name, matched_item_seq::text AS item_seq, ai_excluded, confirmed_by
+SELECT item_id, line_no, drug_name, matched_item_seq::text AS item_seq, ai_excluded, confirmed_by, match_candidates
   FROM document_items WHERE document_id = $1 ORDER BY line_no
 """
 SQL_MED = """
-SELECT m.item_name, m.entp_name, d.ee_doc_data AS ee, d.ud_doc_data AS ud, d.storage_method AS storage, d.change_date
+SELECT m.item_name, m.entp_name, m.class_no, m.class_name, d.ee_doc_data AS ee, d.ud_doc_data AS ud, d.storage_method AS storage, d.change_date
   FROM medicines m LEFT JOIN medicine_permit_detail d ON d.item_seq = m.item_seq::text
  WHERE m.item_seq = $1::item_seq_t
 """
@@ -43,8 +48,48 @@ SQL_DUR_ITEMS = "SELECT dur_type, prohbt_content, remark, notification_date FROM
 SQL_PAIRS = "SELECT * FROM fn_dur_pairs_for_items($1::text[])"
 
 
-@guide_router.get("/{document_id}/guide")
-async def get_guide(document_id: uuid.UUID, other_meds: str | None = None):
+SEQ_RE = re.compile(r"^\d{6,12}$")
+
+
+class GuideBody(BaseModel):
+    other_meds: str | None = None
+    extra_item_seqs: list[str] = []   # 사용자가 직접 추가한 다른 약(저장하지 않고 이번 안내서에만 쓴다)
+
+
+async def _load_item(conn, item_seq: str, drug_name: str | None, item_id=None, added: bool = False):
+    med = await conn.execute_query_dict(SQL_MED, [item_seq])
+    if not med:
+        return None
+    m = med[0]
+    warnings = await conn.execute_query_dict(SQL_WARN, [item_seq])
+    dur_items = await conn.execute_query_dict(SQL_DUR_ITEMS, [item_seq])
+    flags = {}
+    try:  # medicine_permit_flags 표가 아직 없거나 적재 전이면 구분 정보 없이 진행한다
+        fl = await conn.execute_query_dict("SELECT rare_drug_yn, atc_code FROM medicine_permit_flags WHERE item_seq = $1", [item_seq])
+        flags = fl[0] if fl else {}
+    except Exception:  # noqa: BLE001
+        flags = {}
+    return {
+        "item_id": item_id, "drug_name": drug_name or m["item_name"], "item_seq": item_seq,
+        "item_name": m["item_name"], "entp_name": m["entp_name"], "ee": m["ee"], "ud": m["ud"],
+        "storage": m["storage"], "change_date": m["change_date"],
+        "warnings": warnings, "dur_items": dur_items,
+        "status": await medicine_status(conn, item_seq), "added": added,
+        "anticancer": is_anticancer(m.get("class_no"), m.get("class_name"), flags.get("atc_code")),
+        "rare": flags.get("rare_drug_yn") == "Y",
+    }
+
+
+async def _extra_seqs(conn, seqs: list[str], have: set[str]) -> list[str]:
+    """직접 추가한 약의 번호만 걸러 쓴다(숫자 형식·중복 제거, 처방 약과 겹치면 뺀다)."""
+    out = []
+    for q in seqs[:8]:
+        if SEQ_RE.match(q or "") and q not in have and q not in out:
+            out.append(q)
+    return out
+
+
+async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seqs: list[str]):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
         "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, DEMO_USER_ID])
@@ -60,27 +105,115 @@ async def get_guide(document_id: uuid.UUID, other_meds: str | None = None):
             st = await official_status(conn, r["drug_name"])  # 약을 고르지 않고 공식 허가 상태만 알린다
             why = (st["note"] + " 오래된 문서라면 지금은 약 정보를 확인할 수 없어요." if st
                    else "우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요.")
-            skipped.append({"drug_name": r["drug_name"], "reason": "연결된 약이 없어서 안내할 수 없어요. " + why})
+            skipped.append({"drug_name": r["drug_name"], "reason": "이름은 처방전 그대로 기록했어요(복약 시간표에도 들어 있어요). 연결된 약이 없어서 주의 정보는 안내할 수 없어요. " + why + " 약사에게 꼭 확인하세요."})
             continue
-        med = await conn.execute_query_dict(SQL_MED, [r["item_seq"]])
-        if not med:
+        it = await _load_item(conn, r["item_seq"], r["drug_name"], r["item_id"])
+        if it is not None:
+            cands = r.get("match_candidates") or []
+            if isinstance(cands, str):
+                try:
+                    cands = json.loads(cands)
+                except ValueError:
+                    cands = []
+            it["ingredient_match"] = any(c.get("item_seq") == r["item_seq"] and c.get("ingredient_name_match") for c in cands)
+        if it is None:
             skipped.append({"drug_name": r["drug_name"], "reason": "공식 자료에서 이 약을 찾지 못했어요"})
             continue
-        m = med[0]
-        warnings = await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])
-        dur_items = await conn.execute_query_dict(SQL_DUR_ITEMS, [r["item_seq"]])
-        items.append({
-            "item_id": r["item_id"], "drug_name": r["drug_name"], "item_seq": r["item_seq"],
-            "item_name": m["item_name"], "entp_name": m["entp_name"], "ee": m["ee"], "ud": m["ud"],
-            "storage": m["storage"], "change_date": m["change_date"],
-            "warnings": warnings, "dur_items": dur_items,
-            "status": await medicine_status(conn, r["item_seq"]),
-        })
+        items.append(it)
+    for q in await _extra_seqs(conn, extra_seqs, {i["item_seq"] for i in items}):
+        it = await _load_item(conn, q, None, None, added=True)
+        if it is not None:
+            items.append(it)
     pairs = []
     seqs = [i["item_seq"] for i in items]
     if len(seqs) >= 2:
         pairs = await conn.execute_query_dict(SQL_PAIRS, [seqs])
     return {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None)}
+
+
+@guide_router.get("/{document_id}/guide")
+async def get_guide(document_id: uuid.UUID, other_meds: str | None = None):
+    return await _build_guide(document_id, other_meds, [])
+
+
+@guide_router.post("/{document_id}/guide")
+async def post_guide(document_id: uuid.UUID, body: GuideBody):
+    """다른 약을 직접 추가한 경우: 추가한 약(번호만)을 저장하지 않고 이번 안내서에만 넣어 조립한다."""
+    return await _build_guide(document_id, body.other_meds, body.extra_item_seqs)
+
+
+EASY_TYPES = ("ADVERSE", "CAUTION", "CONTRAINDICATION", "DAILY_LIFE")
+EASY_MARKUP = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")
+_EASY_CACHE: dict[tuple, dict] = {}  # 같은 처방은 한 번만 만들어 같은 문장을 보여 준다(서버가 꺼지면 사라짐)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0]
+
+
+@guide_router.get("/{document_id}/guide/easy")
+async def get_guide_easy(document_id: uuid.UUID):
+    return await _build_easy(document_id, [])
+
+
+class EasyBody(BaseModel):
+    extra_item_seqs: list[str] = []
+
+
+@guide_router.post("/{document_id}/guide/easy")
+async def post_guide_easy(document_id: uuid.UUID, body: EasyBody):
+    return await _build_easy(document_id, body.extra_item_seqs)
+
+
+async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
+    """안내서 '쉬운 약 설명'(AI 작성): 허가 원문을 약마다 쓰임·먹는 법·주의 3줄로 쉽게 옮긴다. 실패하면 available=false."""
+    t0 = time.perf_counter()
+    conn = connections.get("default")
+    doc = await conn.execute_query_dict(
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, DEMO_USER_ID])
+    if not doc:
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    rows = await conn.execute_query_dict(
+        "SELECT matched_item_seq::text AS item_seq, drug_name, timing_text FROM document_items "
+        "WHERE document_id = $1 AND matched_item_seq IS NOT NULL AND coalesce(ai_excluded, false) = false ORDER BY line_no",
+        [document_id])
+    rows = list(rows)
+    have = {r["item_seq"] for r in rows}
+    rows += [{"item_seq": q, "drug_name": None, "timing_text": None} for q in await _extra_seqs(conn, extra_seqs, have)]
+    drugs, seen = [], set()
+    for r in rows:
+        if r["item_seq"] in seen:
+            continue
+        seen.add(r["item_seq"])
+        med = await conn.execute_query_dict(
+            "SELECT m.item_name, m.efcy_qesitm AS e_efcy, m.use_method_qesitm AS e_use, d.ee_doc_data AS ee, d.ud_doc_data AS ud "
+            "FROM medicines m LEFT JOIN medicine_permit_detail d ON d.item_seq = m.item_seq::text WHERE m.item_seq = $1::item_seq_t",
+            [r["item_seq"]])
+        if not med:
+            continue
+        m = med[0]
+        efficacy = " ".join(permit_paragraphs(m["ee"])[:3]) or (m["e_efcy"] or "").strip()
+        usage = " ".join(permit_paragraphs(m["ud"])[:3]) or (m["e_use"] or "").strip()
+        timing = (r.get("timing_text") or "").strip()
+        if timing:
+            usage = (usage + " 처방에 적힌 먹는 때: " + timing).strip()
+        warn = await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])
+        sents = [w["sentence"] for w in warn
+                 if w["warning_type"] in EASY_TYPES and w["sentence"] and not EASY_MARKUP.search(w["sentence"]) and 12 <= len(w["sentence"]) <= 160]
+        drugs.append({"n": len(drugs) + 1, "item_seq": r["item_seq"], "name": m["item_name"],
+                      "efficacy": _clip(efficacy, 400), "usage": _clip(usage, 500), "caution": _clip(" ".join(sents[:6]), 700)})
+    key = (str(document_id), tuple(d["item_seq"] for d in drugs))
+    res = _EASY_CACHE.get(key)
+    if res is None:
+        res = await easy_words.simplify_guide(drugs)
+        if res:
+            _EASY_CACHE[key] = res
+    easy_words.log.warning("시간: 쉬운 약 설명 %.1f초 (%s/%s개)", time.perf_counter() - t0, len(res or {}), len(drugs))
+    if not res:
+        return {"available": False, "items": [], "note": "쉬운 설명을 만들지 못했어요. 아래 허가 정보 원문을 확인해 주세요."}
+    items = [{"item_seq": d["item_seq"], "item_name": d["name"], **res[d["n"]]} for d in drugs if d["n"] in res]
+    return {"available": True, "ai_generated": True, "items": items,
+            "note": "공식 자료(식약처 허가 문서)를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 아래 ② 의약품 허가 정보에서 확인하세요. 정확한 복용은 처방과 약사 안내를 따르세요."}
 
 
 @guide_router.get("/{document_id}/schedule")

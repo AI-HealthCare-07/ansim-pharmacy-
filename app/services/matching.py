@@ -10,6 +10,9 @@
        이때 처방전의 용량은 품목명으로 검증하지 못한다(후보에 strength_unchecked=true로 남긴다).
   ①-4 (2026-11-30 추가) 용량 바로 앞의 제형 표기(정·캡슐)만 다르고 이름·용량이 같으면(예: 처방전 노바스크5mg,
        공식 노바스크정5밀리그람) 하나로 특정될 때 -> confirmed_by='AUTO'. 제형 표기가 둘 중 한쪽에만 있을 때만 허용한다.
+  ①-5 (2026-12-02 추가) 처방전에 성분명이 적힌 경우(예: 디멘히드리네이트정 50mg). 공식 품목명은 "보나링에이정(디멘히드리네이트)"처럼
+       상품명(성분명)이라 이름 검색에 걸리지 않는다. 이름에서 용량·제형을 뗀 성분명이 괄호 안에 든 유통 품목이 하나뿐이면
+       -> confirmed_by='AUTO'(후보에 ingredient_name_match=true, 용량은 검증하지 못함). 둘 이상이면 후보로만 둔다.
   ② 이름 검색 1등이 0.7 이상이고 2등과 0.15 이상 차이 나면 -> 1등만 미리 선택(confirmed_by는 비움)
   ③ 그 밖 -> 미리 선택 없이 후보(최대 3개)만 둔다. 사용자가 고르거나 "잘 모르겠어요"(UNKNOWN)
 
@@ -18,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import re
 from decimal import Decimal
 
 from tortoise.transactions import in_transaction
@@ -80,6 +84,29 @@ SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name 
  LIMIT 3
 """
 
+SQL_NAME_INGR = f"""
+SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name AS ingredient,
+       {_HAS_CODE} AS has_ingr_code
+  FROM medicines m
+ WHERE m.item_name LIKE '%(' || $1 || ')%'
+   AND EXISTS (SELECT 1 FROM v_active_medicines a WHERE a.item_seq = m.item_seq)
+ ORDER BY m.item_name
+ LIMIT 6
+"""
+
+_DOSE_TAIL = re.compile(r"[0-9]+(\.[0-9]+)?(mg|mcg|g|ml|iu|밀리그람|밀리그램|마이크로그램)?$", re.I)
+_FORM_TAIL = re.compile(r"(서방정|장용정|구강붕해정|캡슐|정|액|시럽)$")
+
+
+def ingredient_base(name: str) -> str | None:
+    """성분명 처방 이름에서 용량·제형을 뗀 성분명(예: '디멘히드리네이트정 50mg' -> '디멘히드리네이트'). 너무 짧으면 None."""
+    n = re.sub(r"\s+", "", name or "")
+    n = _DOSE_TAIL.sub("", n)
+    n = _FORM_TAIL.sub("", n)
+    n = _DOSE_TAIL.sub("", n)
+    return n if len(n) >= 4 and re.fullmatch(r"[가-힣A-Za-z]+", n) else None
+
+
 SQL_INSERT_ITEM = """
 INSERT INTO document_items (document_id, line_no, raw_drug_name, raw_edi_code, drug_name, edi_code,
     dose_per_time, dose_unit, times_per_day, total_days, timing_text,
@@ -116,6 +143,12 @@ async def match_loose(conn, name: str) -> dict | None:
             cands.append(c)
     cands.sort(key=lambda c: -c["score"])
     if not cands or cands[0]["score"] < LOOSE_MIN:
+        base = ingredient_base(name)  # 성분명 처방: 같은 성분의 유통 품목이 하나뿐이면 그 약
+        rows = await conn.execute_query_dict(SQL_NAME_INGR, [base]) if base else []
+        if len(rows) == 1:
+            c = {**_cand(rows[0], 1.0), "loose_match": True, "ingredient_name_match": True, "strength_unchecked": True}
+            return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
+                    "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO", "loose": True}
         return None
     if len(cands) > 1 and cands[0]["score"] - cands[1]["score"] < LOOSE_GAP:
         return None
@@ -157,7 +190,22 @@ async def match_one(conn, drug: dict) -> dict:
             return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
                     "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
 
+    ingr_rows = []
+    base = ingredient_base(name)
+    if base:
+        ingr_rows = await conn.execute_query_dict(SQL_NAME_INGR, [base])
+        if len(ingr_rows) == 1:
+            c = _cand(ingr_rows[0], 1.0)
+            c["ingredient_name_match"] = True  # 처방전에 성분명이 적혀 있어 같은 성분의 유통 품목으로 연결했다
+            c["strength_unchecked"] = True
+            return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
+                    "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
+
     by_seq: dict[str, dict] = {}
+    for r in ingr_rows:  # 같은 성분의 품목이 여럿이면 후보로만 둔다(미리 선택하지 않음)
+        c = _cand(r, 0.8)
+        c["ingredient_name_match"] = True
+        by_seq[c["item_seq"]] = c
     for r in edi_rows:  # 같은 보험코드에 품목이 여럿이거나 이름이 너무 다르면 자동 확인하지 않고 후보로만 둔다
         by_seq[r["item_seq"]] = _cand(r, r["name_sim"], edi_match=True)
     if len(name) >= 2:

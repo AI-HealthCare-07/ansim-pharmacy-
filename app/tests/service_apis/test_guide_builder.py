@@ -84,3 +84,37 @@ def test_permit_paragraphs_drops_table_markup():
     xml = "<DOC><PARAGRAPH>하루 1회 드세요.</PARAGRAPH><PARAGRAPH>&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;CLcr&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;</PARAGRAPH></DOC>"
     out = permit_paragraphs(xml)
     assert out[0] == "하루 1회 드세요." and out[-1] == TABLE_NOTE and not any("<" in x for x in out)
+
+
+def test_응급카드_번호제거_과량문장_제외():
+    from app.services.guide_builder import assemble_guide
+    it = {"item_id": 1, "drug_name": "지르텍", "item_seq": "1", "item_name": "지르텍정", "entp_name": "x", "ee": None, "ud": None,
+          "storage": None, "change_date": None, "dur_items": [], "status": None, "added": True,
+          "warnings": [
+              {"warning_type": "ADVERSE", "article_title": "a", "sentence": "과량을 투여했을 때에는 즉시 대증요법과 지지요법을 시작한다.", "is_emergency": True, "life_flags": []},
+              {"warning_type": "ADVERSE", "article_title": "a", "sentence": "13) 숨쉬기 힘들면 즉시 투여를 중지하고 의사와 상의한다.", "is_emergency": True, "life_flags": []}]}
+    g = assemble_guide([it], [], [], None)
+    assert [e["text"] for e in g["emergency_items"]] == ["숨쉬기 힘들면 즉시 투여를 중지하고 의사와 상의한다."]
+    assert g["items"][0]["added"] is True
+
+
+def test_항암제_구분과_안내():
+    from app.services.guide_builder import assemble_guide, is_anticancer
+    assert is_anticancer("04210", "항악성종양제") and is_anticancer("04290", None) and is_anticancer("429", None) and is_anticancer(None, "기타의 종양치료제")
+    assert not is_anticancer("114", "해열진통소염제") and not is_anticancer(None, None)
+    it = {"item_id": 1, "drug_name": "자이티가", "item_seq": "1", "item_name": "자이티가정", "entp_name": "x", "ee": None, "ud": None,
+          "storage": None, "change_date": None, "dur_items": [], "status": None, "warnings": [], "anticancer": True}
+    g = assemble_guide([it], [], [], None)
+    assert "병용해도 된다는 뜻이 아니니" in g["anticancer_note"]
+    assert "승인된 병용 요법" in g["ask_professional"][0]["question"]
+    it["anticancer"] = False
+    assert assemble_guide([it], [], [], None)["anticancer_note"] is None
+
+
+def test_희귀의약품_안내와_ATC_항암제():
+    from app.services.guide_builder import assemble_guide, is_anticancer
+    assert is_anticancer(None, None, "L01XX23") and not is_anticancer(None, None, "J01CR02")
+    it = {"item_id": 1, "drug_name": "x", "item_seq": "1", "item_name": "희귀약정", "entp_name": "x", "ee": None, "ud": None,
+          "storage": None, "change_date": None, "dur_items": [], "status": None, "warnings": [], "rare": True}
+    g = assemble_guide([it], [], [], None)
+    assert "희귀의약품으로 지정된 약" in g["rare_note"] and "희귀의약품이라고 들었어요" in g["ask_professional"][0]["question"]

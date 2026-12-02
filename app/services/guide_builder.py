@@ -15,6 +15,8 @@ MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞�
 TABLE_NOTE = "표로 된 내용은 여기에 옮기지 않았어요. 허가 원문이나 약사에게 확인해 주세요."
 EMERG_CUE_RE = re.compile(r"중지|중단|즉시|바로|응급|119|쇼크|아나필락시|호흡곤란|숨")  # 응급 카드에는 행동을 말하는 문장만
 EMERG_MAX_LEN = 200
+EMERG_SKIP_RE = re.compile(r"과량|과다\s*투여|투여했을\s*때|투여\s*중단\s*후|복용\s*중단\s*후")  # 응급 행동이 아닌 문장(과량 처치법, 끊은 뒤 증상)
+NUM_HEAD_RE = re.compile(r"^\s*\d+\)\s*")
 import xml.etree.ElementTree as ET
 
 from app.services.warning_split import _clean
@@ -48,6 +50,20 @@ DUR_LABELS = {  # 와이어프레임 DurBadge 라벨. DB(dur_api_items.dur_type)
     "CONCOMITANT": "함께 복용 금기", "PREGNANCY": "임부 금기", "ELDERLY": "고령자 주의", "AGE": "연령 주의",
     "DOSE": "용량 주의", "PERIOD": "먹는 기간 주의", "DUPLICATE": "같은 효능 약 중복", "SPLIT": "나누거나 부수면 안 되는 약",
 }
+ANTICANCER_NOTE = ("항암제는 함께 쓰는 약의 조합(병용 요법)에 건강보험 승인·공고 기준이 따로 있어요. 이 서비스는 그 기준을 확인하지 못해요. "
+                   "'함께 먹으면 안 되는 조합이 없다'는 결과가 병용해도 된다는 뜻이 아니니, 담당 의사·약사에게 꼭 확인하세요.")  # 약사 확인 대상
+
+
+RARE_NOTE = ("희귀의약품으로 지정된 약이에요. 사용·건강보험 적용 기준이 일반 약과 다를 수 있고, 함께 쓰는 약에 따로 확인할 것이 있을 수 있어요. "
+             "이 서비스는 그 기준을 확인하지 못하니 의사·약사에게 확인하세요.")  # 약사 확인 대상
+
+
+def is_anticancer(class_no, class_name, atc_code=None) -> bool:
+    """의약품 분류번호가 042x(항악성종양제·종양치료제; DB에는 '04210'처럼 앞에 0이 붙어 있다)이거나 분류명에 '종양'이 들어 있으면 항암제로 본다."""
+    return bool(re.match(r"0?42", str(class_no or "").strip()) or "종양" in str(class_name or "")
+                or str(atc_code or "").upper().startswith("L01"))  # ATC L01 = 항악성종양제
+
+
 DUR_NO_TEXT = "식약처 고시에 올라 있는 항목이에요. 구체적인 내용은 약사에게 확인해 주세요."  # 약사 확인 대상
 
 
@@ -153,18 +169,18 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
             "dur_items": dur,
             "dur_no_text_note": DUR_NO_TEXT if any(not d["text"] and not d["remark"] for d in dur) else None,
             "dur_note": ("이 약에 이어진 금기·주의 정보가 없어요. 안전하다는 뜻은 아니에요." if not dur else None),
-            "status": it.get("status"),
+            "status": it.get("status"), "added": bool(it.get("added")), "ingredient_match": bool(it.get("ingredient_match")), "anticancer": bool(it.get("anticancer")), "rare": bool(it.get("rare")),
         })
     emergency = []  # 허가 원문 중 '중지하고 상의' 류 문장을 맨 위 응급 카드에 원문 그대로(짧게: 약마다 1건, 전체 3건)
     seen_em: set[str] = set()
     for it in out_items:
         picked = [sent for w in it["warnings"] for sent in w["sentences"]
                   if sent["emergency"] and EMERG_CUE_RE.search(sent["text"]) and len(sent["text"]) <= EMERG_MAX_LEN
-                  and sent["text"] not in seen_em]
+                  and not EMERG_SKIP_RE.search(sent["text"]) and sent["text"] not in seen_em]
         picked.sort(key=lambda x: len(x["text"]))
         for sent in picked[:1]:
             seen_em.add(sent["text"])
-            emergency.append({"item_name": it["item_name"], "text": sent["text"],
+            emergency.append({"item_name": it["item_name"], "text": NUM_HEAD_RE.sub("", sent["text"]),
                               "article": sent.get("article"), "ref": it["warnings_ref"]})
     emergency = emergency[:3]
     name_of = {it["item_seq"]: it["item_name"] for it in items}
@@ -182,6 +198,14 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     for sk in skipped or []:
         ask.append({"question": f"{sk['drug_name']}은 어떤 약인가요?", "reason": sk["reason"] + "."
                     if not sk["reason"].endswith(("요", ".")) else sk["reason"]})
+    anti = [it["item_name"] for it in out_items if it.get("anticancer")]
+    if anti:
+        ask.insert(0, {"question": f"{', '.join(anti)}과 함께 쓰는 약의 조합이 건강보험에서 승인된 병용 요법인지 알려 주세요.",
+                       "reason": "항암제의 병용 요법은 건강보험 승인 기준이 따로 있어서 이 서비스로는 확인할 수 없어요."})
+    rare = [it["item_name"] for it in out_items if it.get("rare")]
+    if rare:
+        ask.insert(0, {"question": f"{', '.join(rare)}은 희귀의약품이라고 들었어요. 함께 쓰는 약이나 건강보험 적용에서 따로 확인할 것이 있나요?",
+                       "reason": "희귀의약품은 사용·보험 적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요."})
     ask.append({"question": "처방받은 이유와 먹는 기간을 알려 주세요.",
                 "reason": "처방 이유·끊기·양 조절은 의사·약사가 판단할 내용이에요."})
     if other_meds != "no":
@@ -189,6 +213,7 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
                     "reason": ("다른 약이나 영양제를 드시고 있다고 하셨어요. " if other_meds == "yes" else "")
                               + "처방에 없는 약은 여기서 알 수 없고, 영양제는 식약처 자료에 없어 살펴볼 수 없어요."})
     return {
+        "anticancer_note": ANTICANCER_NOTE if anti else None, "rare_note": RARE_NOTE if rare else None,
         "ai_generated": False, "generated_by": "RULE",
         "emergency_notice": EMERGENCY_NOTICE, "disclaimer": DISCLAIMER, "service_scope": SERVICE_SCOPE,
         "off_label_note": OFF_LABEL_NOTE, "check_scope_notes": CHECK_SCOPE_NOTES,

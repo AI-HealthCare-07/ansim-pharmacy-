@@ -37,6 +37,17 @@ async def review_page():
     return FileResponse(Path(__file__).parent / "static" / "review.html")
 
 
+def _safe_errors(errors):
+    """pydantic 오류 안의 예외 객체(ctx.error)를 문자열로 바꿔 JSON으로 보낼 수 있게 한다."""
+    out = []
+    for e in errors:
+        e = dict(e)
+        if isinstance(e.get("ctx"), dict):
+            e["ctx"] = {k: (str(v) if isinstance(v, Exception) else v) for k, v in e["ctx"].items()}
+        out.append(e)
+    return out
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
@@ -44,7 +55,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={
             "error_code": "VALIDATION_ERROR",
             "message": "요청 값이 올바르지 않습니다.",
-            "details": exc.errors(),
+            "details": _safe_errors(exc.errors()),
         },
     )
 

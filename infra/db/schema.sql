@@ -1058,6 +1058,7 @@ SELECT 1, t, 'AGREE', 'v0.1-demo', 'SIGNUP'
 -- 19-3) CHT-001~004 추천 질문 (초기 세트, 평가 세트 작성 시 확장)
 INSERT INTO chat_preset_questions (preset_code, category, question_text, show_when, sort_order) VALUES
   ('GEN-HOWTO',    'GENERAL',  '이 약은 언제, 어떻게 먹어야 하나요?',                    '{}', 10),
+  ('GEN-INTERACT', 'GENERAL',  '함께 먹으면 안 되는 약이 있나요? (추가한 약 포함)',        '{}', 15),
   ('GEN-ALCOHOL',  'GENERAL',  '이 약을 먹는 동안 술을 마셔도 되는지 공식 자료에는 어떻게 나와 있나요?', '{"life_flag":"ALCOHOL"}', 20),
   ('GEN-DROWSY',   'GENERAL',  '졸음이나 어지러움 주의 문구가 있나요?',                   '{"life_flag":"DROWSY"}', 30),
   ('GEN-SIDEEFF',  'GENERAL',  '어떤 증상이 나타나면 의사·약사와 상의해야 하나요?',        '{}', 40),

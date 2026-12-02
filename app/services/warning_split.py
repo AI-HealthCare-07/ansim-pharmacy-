@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 _TAG_RE = re.compile(r"</?(?:sup|sub|br|b|i|u|span|strong|em)\b[^>]*>", re.I)
 _NUM_RE = re.compile(r"^\s*\d+\s*[\.\)]\s*")
+# 표가 글자로 섞여 들어온 문단(<tbody> 등): 문장으로 쓸 수 없어 건너뛴다(2026-12-02)
+_TABLE_RE = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|td|th|colgroup|col|caption)\b|style\s*=", re.I)
+# 응급 표시는 문장 단위로: 항목 제목이 '즉각 중지하고 상의'여도 문장에 행동 표현이 있어야 한다(2026-12-02)
+_EMERG_CUE_RE = re.compile(r"중지|중단|즉시|바로|응급|119|쇼크|아나필락시|호흡곤란|숨")
+_EMERG_SKIP_RE = re.compile(r"과량|과다\s*투여|투여했을\s*때|투여\s*중단\s*후|복용\s*중단\s*후")
 LIFE_FLAGS = {
     "DROWSY": ("졸음", "졸리", "졸림"),
     "DIZZY": ("어지러", "어지럼"),
@@ -80,10 +85,14 @@ def split_nb(xml_text: str) -> tuple[list[Warning], int]:
         wtype, emergency = cls
         n = 0
         for p in art.iter("PARAGRAPH"):
-            sentence = _clean("".join(p.itertext()))
+            raw = html.unescape("".join(p.itertext()))
+            if _TABLE_RE.search(raw) or any(c.tag.lower() in ("table", "tbody", "tr", "td") for c in p.iter() if c is not p):
+                continue
+            sentence = _clean(raw)
             if not sentence:
                 continue
             n += 1
-            out.append(Warning(seq, n, title, wtype, emergency, sentence,
+            is_em = emergency and bool(_EMERG_CUE_RE.search(sentence)) and not _EMERG_SKIP_RE.search(sentence)
+            out.append(Warning(seq, n, title, wtype, is_em, sentence,
                                life_flags(sentence) if wtype == "DAILY_LIFE" else []))
     return out, skipped

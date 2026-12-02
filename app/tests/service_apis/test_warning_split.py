@@ -35,3 +35,21 @@ def test_split_keeps_original_text_and_skips_unknown():
 def test_broken_xml():
     with pytest.raises(ValueError):
         split_nb("<DOC><ARTICLE>")
+
+
+def test_표_문단은_건너뛰고_응급은_문장단위():
+    from app.services.warning_split import split_nb
+    xml = ("<DOC><CHAPTER><ARTICLE title='1. 다음과 같은 경우 복용을 즉각 중지하고 의사와 상의할 것'>"
+           "<PARAGRAPH><![CDATA[호흡곤란이 나타나면 즉시 복용을 중지하고 의사와 상의한다.]]></PARAGRAPH>"
+           "<PARAGRAPH><![CDATA[과량을 투여했을 때에는 대증요법을 시작한다.]]></PARAGRAPH>"
+           "<PARAGRAPH><![CDATA[<tbody><tr><td>가려움</td></tr></tbody>]]></PARAGRAPH>"
+           "<PARAGRAPH>13) 세티리진 투여 중단 후 가려움증이 보고되었다.</PARAGRAPH>"
+           "<PARAGRAPH>피부가 가려울 수 있다.</PARAGRAPH>"
+           "</ARTICLE></CHAPTER></DOC>")
+    ws, _ = split_nb(xml)
+    by = {w.sentence: w.is_emergency for w in ws}
+    assert not any("tbody" in w.sentence for w in ws)
+    assert by["호흡곤란이 나타나면 즉시 복용을 중지하고 의사와 상의한다."] is True
+    assert by["과량을 투여했을 때에는 대증요법을 시작한다."] is False
+    assert by["피부가 가려울 수 있다."] is False
+    assert by["13) 세티리진 투여 중단 후 가려움증이 보고되었다."] is False

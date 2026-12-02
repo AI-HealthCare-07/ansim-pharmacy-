@@ -114,3 +114,44 @@ def test_easy_words_validate_guards():
     assert validate("· 리리카: 3시간 뒤에 드세요.", ["리리카"], src) is None      # 원문에 없는 숫자
     assert validate("· 리리카: 괜찮아요.", ["리리카"], src) is None               # 허락 표현
     assert validate("리리카: 졸려요.", ["리리카"], src) is None                    # 형식
+
+
+def test_validate_guide_통과와_거름():
+    from app.services import easy_words
+    import json
+    drugs = [{"n": 1, "name": "지르텍정", "efficacy": "알레르기성 비염", "usage": "1일 1회 1정을 복용한다", "caution": "졸음이 올 수 있다"},
+             {"n": 2, "name": "A정", "efficacy": "두통", "usage": "", "caution": ""}]
+    ok = json.dumps([
+        {"n": 1, "use": "콧물·재채기에 쓰는 약이에요.", "how": "하루 1번 1알 먹어요.", "caution": "졸리면 약사에게 물어보세요."},
+        {"n": 2, "use": "머리가 아플 때 써요.", "how": "아무 말", "caution": "아무 말"}], ensure_ascii=False)
+    r = easy_words.validate_guide(ok, drugs)
+    assert r[1]["how"] == "하루 1번 1알 먹어요."
+    assert r[2]["how"] == easy_words.NO_HOW and r[2]["caution"] == easy_words.NO_CAUTION  # 원문 없는 칸은 고정 문구
+    bad_num = json.dumps([{"n": 1, "use": "비염에 써요.", "how": "하루 3번 먹어요.", "caution": "졸리면 약사에게 물어보세요."}], ensure_ascii=False)
+    assert easy_words.validate_guide(bad_num, drugs) == {}  # 원문에 없는 숫자(3)
+    bad_word = json.dumps([{"n": 1, "use": "비염에 써요.", "how": "하루 1번 먹어요.", "caution": "술은 마셔도 돼요."}], ensure_ascii=False)
+    assert easy_words.validate_guide(bad_word, drugs) == {}  # 허락 표현
+    assert easy_words.validate_guide("JSON 아님", drugs) == {}
+    fenced = "```json\n" + ok + "\n```"
+    assert 1 in easy_words.validate_guide(fenced, drugs)
+
+
+def test_병용_답변_조합_있음_없음_약하나():
+    from app.services.chat_builder import answer_pairs
+    from app.services.chat_safety import route_topic
+    items = [{"item_seq": "1", "item_name": "A정(가나)"}, {"item_seq": "2", "item_name": "B정"}]
+    r = answer_pairs(items, [{"item_seq_a": "1", "item_seq_b": "2", "prohbt_content": "함께 투여하지 말 것"}])
+    assert "A정 + B정" in r["content"] and r["citations"][0]["quoted_text"] == "함께 투여하지 말 것" and "약사" in r["headline"]
+    none = answer_pairs(items, [])
+    assert "안전하다는 뜻은 아니에요" in none["headline"] and not none["citations"]
+    one = answer_pairs(items[:1], [])
+    assert "약이 하나라서" in one["headline"]
+    assert route_topic("이 약이랑 다른 약 같이 먹어도 되나요?") == "GEN-INTERACT"
+    assert route_topic("술이랑 같이 먹어도 되나요?") == "GEN-ALCOHOL"  # 술 질문이 먼저
+
+
+def test_병용_답변_항암제_안내():
+    from app.services.chat_builder import answer_pairs
+    items = [{"item_seq": "1", "item_name": "자이티가정", "anticancer": True}, {"item_seq": "2", "item_name": "B정"}]
+    r = answer_pairs(items, [])
+    assert "병용해도 된다는 뜻이 아니니" in r["headline"] and r["visit_questions"][-1].startswith("함께 쓰는 약의 조합")

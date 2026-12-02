@@ -60,3 +60,35 @@ def test_form_missing_unique_is_auto():
 def test_form_two_items_not_auto():
     r = run(Conn([], [dict(ROW, score=0.5)], form=[ROW, {**ROW, "item_seq": "2"}]), name="노바스크5mg")
     assert r["confirmed_by"] is None
+
+
+def test_ingredient_base():
+    assert matching.ingredient_base("디멘히드리네이트정 50mg") == "디멘히드리네이트"
+    assert matching.ingredient_base("디멘히드리네이트정50밀리그람") == "디멘히드리네이트"
+    assert matching.ingredient_base("정") is None and matching.ingredient_base("A정") is None
+
+
+class ConnI(Conn):
+    def __init__(self, ingr, **kw):
+        super().__init__([], **kw)
+        self.ingr = ingr
+
+    async def execute_query_dict(self, sql, values):
+        if sql is matching.SQL_NAME_INGR:
+            return self.ingr
+        return await super().execute_query_dict(sql, values)
+
+
+def test_ingredient_name_unique_is_auto():
+    r = run(ConnI([dict(ROW, item_name="보나링에이정(디멘히드리네이트)")]), name="디멘히드리네이트정 50mg")
+    assert r["confirmed_by"] == "AUTO" and r["candidates"][0]["ingredient_name_match"] is True
+
+
+def test_ingredient_name_two_items_candidates_only():
+    r = run(ConnI([ROW, {**ROW, "item_seq": "2"}]), name="디멘히드리네이트정 50mg")
+    assert r["confirmed_by"] is None and r["matched_item_seq"] is None and len(r["candidates"]) == 2
+
+
+def test_loose_uses_ingredient_name():
+    r = asyncio.run(matching.match_loose(ConnI([ROW]), "디멘히드리네이트정 50mg"))
+    assert r and r["matched_item_seq"] == "1" and r["loose"] is True

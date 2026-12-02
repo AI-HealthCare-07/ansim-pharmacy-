@@ -106,7 +106,7 @@ def test_항암제_구분과_안내():
           "storage": None, "change_date": None, "dur_items": [], "status": None, "warnings": [], "anticancer": True}
     g = assemble_guide([it], [], [], None)
     assert "병용해도 된다는 뜻이 아니니" in g["anticancer_note"]
-    assert "승인된 병용 요법" in g["ask_professional"][0]["question"]
+    assert "인정되는 병용요법" in g["ask_professional"][0]["question"]
     it["anticancer"] = False
     assert assemble_guide([it], [], [], None)["anticancer_note"] is None
 
@@ -118,3 +118,26 @@ def test_희귀의약품_안내와_ATC_항암제():
           "storage": None, "change_date": None, "dur_items": [], "status": None, "warnings": [], "rare": True}
     g = assemble_guide([it], [], [], None)
     assert "희귀의약품으로 지정된 약" in g["rare_note"] and "희귀의약품이라고 들었어요" in g["ask_professional"][0]["question"]
+
+
+def test_승인_확인_분류_안내():
+    """사전승인·중증질환 약제는 분류별 안내와 병원·약국에 물어볼 질문이 붙는다(승인 여부는 판정하지 않는다)."""
+    from app.services.approval import approval_notes
+    items = [{"item_name": "솔리리스주", "approval": ["PRIOR_APPROVAL"]},
+             {"item_name": "가나다정", "approval": []},
+             {"item_name": "라마바주", "approval": ["PRIOR_APPROVAL", "SEVERE_DISEASE"]}]
+    notes = {n["category"]: n for n in approval_notes(items)}
+    assert notes["PRIOR_APPROVAL"]["drugs"] == ["솔리리스주", "라마바주"]
+    assert notes["SEVERE_DISEASE"]["drugs"] == ["라마바주"]
+    assert "확인하지 못" in notes["PRIOR_APPROVAL"]["text"]
+    assert approval_notes([{"item_name": "가나다정"}]) == []
+
+
+def test_병용_금기_쌍_방향만_다른_중복은_한_번만():
+    from app.services.guide_builder import assemble_guide
+    items = [{"item_seq": "1", "item_name": "가정", "drug_name": "가정", "warnings": [], "dur_items": [], "ud": None, "ee": None, "storage": None},
+             {"item_seq": "2", "item_name": "나주", "drug_name": "나주", "warnings": [], "dur_items": [], "ud": None, "ee": None, "storage": None}]
+    pairs = [{"item_seq_a": "1", "item_seq_b": "2", "prohbt_content": "위장관계 이상반응"},
+             {"item_seq_a": "2", "item_seq_b": "1", "prohbt_content": "위장관계 이상반응"}]
+    g = assemble_guide(items, pairs)
+    assert len(g["pairs"]) == 1

@@ -92,3 +92,12 @@ def test_ingredient_name_two_items_candidates_only():
 def test_loose_uses_ingredient_name():
     r = asyncio.run(matching.match_loose(ConnI([ROW]), "디멘히드리네이트정 50mg"))
     assert r and r["matched_item_seq"] == "1" and r["loose"] is True
+
+
+def test_name_variants_글자_읽기_오류():
+    from app.services.matching import name_variants
+    v = name_variants("세레브렉스캡슬200mg")
+    assert v[0] == "세레브렉스캡슬200mg"
+    assert "세레브렉스캡슐200mg" in v and "쎄레브렉스캡슐200mg" in v
+    assert name_variants("알레그라정180mg") == ["알레그라정180mg"]
+    assert name_variants("") == [""]

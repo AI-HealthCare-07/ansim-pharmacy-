@@ -24,9 +24,9 @@ from app.services.warning_split import _clean
 UNAVAILABLE = "확인할 수 없어요"
 # 고정 문구: docs/wireframe_5screens_초안.md 9-2 (약사 확인 대상)
 EMERGENCY_NOTICE = "숨쉬기 힘들거나 얼굴·입술·목이 붓거나 온몸에 두드러기가 나면 바로 119에 전화하거나 가까운 응급실로 가세요."
-DISCLAIMER = ("이 내용은 식약처 자료를 그대로 모아 보여 드리는 참고 정보예요. 진단이나 처방을 대신하지 않으며, "
+DISCLAIMER = ("이 내용은 식약처·건강보험심사평가원 자료를 그대로 모아 보여 드리는 참고 정보예요. 진단이나 처방을 대신하지 않으며, "
               "약을 끊거나 양을 바꾸는 일은 반드시 의사·약사와 상의하세요.")
-SERVICE_SCOPE = "안심약국은 올려 주신 처방의 약만 살펴봐요. 다른 약은 병원·약국에서 함께 확인해 주세요. 진단이나 처방을 대신하지 않아요."
+SERVICE_SCOPE = "안심약국은 올려 주신 처방의 약만 살펴봐요. 다른 약은 병원·약국에서 함께 확인해 주세요. 진단이나 처방, 약사의 복약지도를 대신하지 않아요."
 OFF_LABEL_NOTE = "처방 이유가 궁금하면 의사·약사에게 물어보세요. 임의로 끊지 마세요."
 CHECK_SCOPE_NOTES = [
     "올려 주신 처방의 약끼리만 확인했어요. 다른 병원 약이나 사서 드시는 약이 있으면 약사에게 함께 보여주세요.",
@@ -56,6 +56,9 @@ ANTICANCER_NOTE = ("항암제는 함께 쓰는 약의 조합(병용 요법)에 �
 
 RARE_NOTE = ("희귀의약품으로 지정된 약이에요. 사용·건강보험 적용 기준이 일반 약과 다를 수 있고, 함께 쓰는 약에 따로 확인할 것이 있을 수 있어요. "
              "이 서비스는 그 기준을 확인하지 못하니 의사·약사에게 확인하세요.")  # 약사 확인 대상
+
+
+from app.services.approval import CATEGORY_LABEL, approval_notes  # noqa: E402
 
 
 def is_anticancer(class_no, class_name, atc_code=None) -> bool:
@@ -170,6 +173,7 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
             "dur_no_text_note": DUR_NO_TEXT if any(not d["text"] and not d["remark"] for d in dur) else None,
             "dur_note": ("이 약에 이어진 금기·주의 정보가 없어요. 안전하다는 뜻은 아니에요." if not dur else None),
             "status": it.get("status"), "added": bool(it.get("added")), "ingredient_match": bool(it.get("ingredient_match")), "anticancer": bool(it.get("anticancer")), "rare": bool(it.get("rare")),
+            "approval": list(it.get("approval") or []),
         })
     emergency = []  # 허가 원문 중 '중지하고 상의' 류 문장을 맨 위 응급 카드에 원문 그대로(짧게: 약마다 1건, 전체 3건)
     seen_em: set[str] = set()
@@ -185,7 +189,12 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     emergency = emergency[:3]
     name_of = {it["item_seq"]: it["item_name"] for it in items}
     out_pairs = []
+    seen_pairs = set()
     for p in pairs:
+        key = (frozenset((p["item_seq_a"], p["item_seq_b"])), (p.get("prohbt_content") or "").strip())
+        if key in seen_pairs:  # (A,B)와 (B,A)로 두 번 들어온 같은 조합은 한 번만 보여 준다
+            continue
+        seen_pairs.add(key)
         ref = cites.add("DUR_PAIR", "식약처 고시 의약품 적정사용(DUR) 정보 – 함께 복용 금기", _fmt_date(p.get("notification_date")))
         out_pairs.append({"drug_a": name_of.get(p["item_seq_a"], p["item_seq_a"]),
                           "drug_b": name_of.get(p["item_seq_b"], p["item_seq_b"]),
@@ -200,12 +209,15 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
                     if not sk["reason"].endswith(("요", ".")) else sk["reason"]})
     anti = [it["item_name"] for it in out_items if it.get("anticancer")]
     if anti:
-        ask.insert(0, {"question": f"{', '.join(anti)}과 함께 쓰는 약의 조합이 건강보험에서 승인된 병용 요법인지 알려 주세요.",
+        ask.insert(0, {"question": f"{', '.join(anti)}과 함께 쓰는 약의 조합이 건강보험심사평가원 기준에서 인정되는 병용요법인지 알려 주세요.",
                        "reason": "항암제의 병용 요법은 건강보험 승인 기준이 따로 있어서 이 서비스로는 확인할 수 없어요."})
     rare = [it["item_name"] for it in out_items if it.get("rare")]
     if rare:
         ask.insert(0, {"question": f"{', '.join(rare)}은 희귀의약품이라고 들었어요. 함께 쓰는 약이나 건강보험 적용에서 따로 확인할 것이 있나요?",
                        "reason": "희귀의약품은 사용·보험 적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요."})
+    for n in approval_notes(out_items):
+        ask.insert(0, {"question": f"{', '.join(n['drugs'])}: {CATEGORY_LABEL[n['category']]} 관련 승인·적용 기준을 확인해 주세요.",
+                       "reason": "건강보험 승인·적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요."})
     ask.append({"question": "처방받은 이유와 먹는 기간을 알려 주세요.",
                 "reason": "처방 이유·끊기·양 조절은 의사·약사가 판단할 내용이에요."})
     if other_meds != "no":
@@ -213,7 +225,7 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
                     "reason": ("다른 약이나 영양제를 드시고 있다고 하셨어요. " if other_meds == "yes" else "")
                               + "처방에 없는 약은 여기서 알 수 없고, 영양제는 식약처 자료에 없어 살펴볼 수 없어요."})
     return {
-        "anticancer_note": ANTICANCER_NOTE if anti else None, "rare_note": RARE_NOTE if rare else None,
+        "approval_notes": approval_notes(out_items), "anticancer_note": ANTICANCER_NOTE if anti else None, "rare_note": RARE_NOTE if rare else None,
         "ai_generated": False, "generated_by": "RULE",
         "emergency_notice": EMERGENCY_NOTICE, "disclaimer": DISCLAIMER, "service_scope": SERVICE_SCOPE,
         "off_label_note": OFF_LABEL_NOTE, "check_scope_notes": CHECK_SCOPE_NOTES,

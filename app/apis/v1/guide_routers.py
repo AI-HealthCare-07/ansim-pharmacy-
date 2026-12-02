@@ -18,6 +18,7 @@ from tortoise import connections
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.apis.v1.review_routers import medicine_status
 from app.services import easy_words
+from app.services.approval import approval_cats
 from app.services.guide_builder import assemble_guide, is_anticancer
 from app.services.inactive_status import official_status
 from app.services.guide_builder import permit_paragraphs
@@ -77,6 +78,7 @@ async def _load_item(conn, item_seq: str, drug_name: str | None, item_id=None, a
         "status": await medicine_status(conn, item_seq), "added": added,
         "anticancer": is_anticancer(m.get("class_no"), m.get("class_name"), flags.get("atc_code")),
         "rare": flags.get("rare_drug_yn") == "Y",
+        "approval": await approval_cats(conn, m["item_name"]),
     }
 
 

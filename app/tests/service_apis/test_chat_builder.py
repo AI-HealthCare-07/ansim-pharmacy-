@@ -155,3 +155,11 @@ def test_병용_답변_항암제_안내():
     items = [{"item_seq": "1", "item_name": "자이티가정", "anticancer": True}, {"item_seq": "2", "item_name": "B정"}]
     r = answer_pairs(items, [])
     assert "병용해도 된다는 뜻이 아니니" in r["headline"] and r["visit_questions"][-1].startswith("함께 쓰는 약의 조합")
+
+
+def test_상담_병용_답_방향만_다른_중복은_한_번만():
+    from app.services.chat_builder import answer_pairs
+    items = [{"item_seq": "1", "item_name": "가정"}, {"item_seq": "2", "item_name": "나주"}]
+    pairs = [{"item_seq_a": "1", "item_seq_b": "2", "prohbt_content": "위장관계"}, {"item_seq_a": "2", "item_seq_b": "1", "prohbt_content": "위장관계"}]
+    res = answer_pairs(items, pairs)
+    assert res["content"].count("가정 + 나주") + res["content"].count("나주 + 가정") == 1

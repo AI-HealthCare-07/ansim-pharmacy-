@@ -309,7 +309,10 @@ def answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
     if any(i.get("anticancer") for i in items):  # 항암제: 병용 요법 승인 기준은 이 서비스가 확인하지 못한다
         from app.services.guide_builder import ANTICANCER_NOTE
         res["headline"] = (res["headline"] or "") + "\n" + ANTICANCER_NOTE
-        res["visit_questions"] = (res["visit_questions"] or []) + ["함께 쓰는 약의 조합이 건강보험에서 승인된 병용 요법인지 알려 주세요."]
+        res["visit_questions"] = (res["visit_questions"] or []) + ["함께 쓰는 약의 조합이 건강보험심사평가원 기준에서 인정되는 병용요법인지 알려 주세요."]
+    from app.services.approval import approval_notes
+    for n in approval_notes(items):
+        res["headline"] = (res["headline"] or "") + "\n" + n["text"]
     if any(i.get("rare") for i in items):
         from app.services.guide_builder import RARE_NOTE
         res["headline"] = (res["headline"] or "") + "\n" + RARE_NOTE
@@ -330,11 +333,16 @@ def _answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
         return _result("ANSWERED", "올려 주신 약(추가한 약 포함)끼리는 식약처 금기·주의 정보에서 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요.",
                        follow=follow, visit=visit,
                        headline="올려 주신 약끼리는 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요. 처방에 없는 약·영양제는 약사에게 확인하세요.")
-    cites, lines = [], []
+    cites, lines, seen = [], [], set()
     for p in pairs:
+        key = (frozenset((p["item_seq_a"], p["item_seq_b"])), (p.get("prohbt_content") or "").strip())
+        if key in seen:  # (A,B)와 (B,A)로 두 번 들어온 같은 조합은 한 번만
+            continue
+        seen.add(key)
         a, b = name.get(p["item_seq_a"], p["item_seq_a"]), name.get(p["item_seq_b"], p["item_seq_b"])
         quoted = (p.get("prohbt_content") or "").strip() or "식약처 고시에 함께 복용 금기 조합으로 올라 있어요."
         n = _cite(cites, f"함께 복용 금기 ({a} + {b})", quoted, prefix="식약처 고시 의약품 적정사용(DUR) 정보 – ")
         lines.append(f"· {a} + {b}: 함께 먹으면 안 되는 조합으로 올라 있어요. [{n}]")
+    names = [ln.split(":")[0].lstrip("· ") for ln in lines]  # 어떤 약끼리인지 첫 화면에서 바로 보이게
     return _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=visit,
-                   headline="함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.")
+                   headline="함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in names))

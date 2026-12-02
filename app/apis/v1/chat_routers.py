@@ -17,6 +17,7 @@ AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
 from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_pairs, answer_preset, build_summary, select_presets
 from app.services.chat_safety import EMERGENCY_TEXT, MAX_LEN, PII_REFUSAL, classify, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
+from app.services.approval import approval_cats
 from app.services.guide_builder import DISCLAIMER, is_anticancer, permit_paragraphs
 
 chat_router = APIRouter(prefix="/chat", tags=["chat"])
@@ -88,6 +89,7 @@ async def _item_dict(conn, item_seq: str, item_name: str, timing_text, added: bo
     return {"item_seq": item_seq, "item_name": item_name, "timing_text": timing_text, "added": added,
             "anticancer": (bool(cls) and is_anticancer(cls[0]["class_no"], cls[0]["class_name"], fl.get("atc_code"))) or is_anticancer(None, None, fl.get("atc_code")),
             "rare": fl.get("rare_drug_yn") == "Y",
+            "approval": await approval_cats(conn, item_name),
             "easy_use": (easy[0]["use_method_qesitm"] or "").strip() if easy else "",
             "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
             "warnings": await conn.execute_query_dict(SQL_WARN, [item_seq])}

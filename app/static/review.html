@@ -109,7 +109,7 @@ function card(it){
   const name=sel?sel.item_name:"연결 안 됨";
   const tag=it.confirmed_by===null&&it.matched_item_seq?"미리 선택":it.confirmed_by==="AUTO"?"자동 확인":it.confirmed_by==="USER"?"내가 확인":it.confirmed_by==="UNKNOWN"?(it.match_candidates.length?"잘 모르겠어요":"이름만 확인"):"확인 필요";
   const head=`<h2>${esc(it.drug_name)} <span class="tag">${tag}</span></h2>
-    <div class="note">연결된 약: ${esc(name)}${sel&&sel.ingredient?" · 성분: "+esc(sel.ingredient):" · 성분명을 확인할 수 없어요"}</div>${LOOSE.get(it.item_id)?`<div class="note">⚠ ${esc(LOOSE.get(it.item_id))}</div>`:""}`+(sel&&sel.ingredient_name_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:"")+(sel?"":`<div class="note">${RETRIED.get(it.item_id)||""}${it.official_status?esc(it.official_status.note)+" 오래된 문서라면 지금은 약 정보를 확인할 수 없어요.":"우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요."} 약사에게 확인해 주세요.</div>`);
+    <div class="note">연결된 약: ${esc(name)}${sel&&sel.ingredient?" · 성분: "+esc(sel.ingredient):" · 성분명을 확인할 수 없어요"}</div>${LOOSE.get(it.item_id)?`<div class="note">⚠ ${esc(LOOSE.get(it.item_id))}</div>`:""}`+(sel&&sel.name_corrected?`<div class="note">⚠ 글자를 읽을 때 틀린 것 같은 부분을 바로잡아 이 약으로 연결했어요. 처방전과 같은 약인지 확인하세요.</div>`:"")+(sel&&sel.ingredient_name_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:"")+(sel?"":`<div class="note">${RETRIED.get(it.item_id)||""}${it.official_status?esc(it.official_status.note)+" 오래된 문서라면 지금은 약 정보를 확인할 수 없어요.":"우리가 가진 약 정보에서 이 이름의 약을 찾지 못했어요."} 약사에게 확인해 주세요.</div>`);
   const body=`${statusHtml(it)}<div class="note">${it.dose_per_time||""}${it.dose_unit||""} · 하루 ${it.times_per_day||"?"}회 · ${it.total_days||"?"}일</div>`;
   let cands="";const pick0=!!it.matched_item_seq;
   {
@@ -227,8 +227,8 @@ async function openGuide(){try{
     <div class="emerg">응급 안내<div>${esc(g.emergency_notice)}</div>${em}</div>
     ${ask1}
     <div class="card" id="easyBox"><h2>쉬운 약 설명 <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 아래에서 확인하세요.">[AI 작성]</span></h2><div class="note">쉬운 말로 풀어 쓰는 중이에요…</div></div>
-    <div class="card"><h2>① 나에게 맞춘 의약품 정보</h2><div class="note">식약처 고시 의약품 적정사용(DUR) 정보 기준</div>${g.anticancer_note?`<div class="sent em"><b>항암제 안내</b><div>${esc(g.anticancer_note)}</div></div>`:""}${g.rare_note?`<div class="sent em"><b>희귀의약품 안내</b><div>${esc(g.rare_note)}</div></div>`:""}
-      ${pairs}${items}${skipped}${g.check_scope_notes.map(n=>`<div class="note">· ${esc(n)}</div>`).join("")}</div>
+    <div class="card"><h2>① 나에게 맞춘 의약품 정보</h2><div class="note">식약처 고시 의약품 적정사용(DUR) 정보 기준</div>${g.anticancer_note?`<div class="sent em"><b>항암제 안내</b><div>${esc(g.anticancer_note)}</div></div>`:""}${g.rare_note?`<div class="sent em"><b>희귀의약품 안내</b><div>${esc(g.rare_note)}</div></div>`:""}${(g.approval_notes||[]).map(n=>`<div class="sent em"><b>${esc(n.title)}</b><div>${esc(n.drugs.join(", "))}: ${esc(n.text)}</div></div>`).join("")}
+      ${skipped}${pairs}${items}${g.check_scope_notes.map(n=>`<div class="note">· ${esc(n)}</div>`).join("")}</div>
     <div class="card"><h2>② 의약품 허가 정보</h2><div class="note">식약처 의약품 제품 허가정보 원문이에요</div>
       <div class="tabs">${tabs}</div>${panes}</div>
     ${excl?`<div class="note">AI 안내를 받지 않기로 하신 약 ${excl}개는 안내서에 넣지 않았어요.</div>`:""}
@@ -319,12 +319,16 @@ async function openChat(){try{
     <div class="card"><h2>직접 물어보기</h2><p class="note">⚠ 이름·주민번호·전화번호는 입력하지 마세요.</p>
       <input type="text" id="freeQ" maxlength="200" placeholder="예: 이 약 먹고 술 마셔도 되나요?"><button class="btn" id="sendQ">보내기</button></div>
     <div id="sumBox"></div>
+    <div class="card hide" id="chExtra"><b>먹고 있는 다른 약을 알려 주세요</b>
+      <div class="note">약 이름을 두 글자 이상 입력해 찾고, 맞는 약을 눌러 추가하세요. 추가하면 상담을 새로 시작하고, 추가한 약도 함께 살펴봐요. 추가한 약은 저장하지 않아요. 영양제·건강기능식품은 식약처 자료에 없어 살펴볼 수 없어요.</div>
+      <div>${EXTRA.map(x=>`<span class="tag">${esc(x.item_name)}</span>`).join(" ")}</div>
+      <input class="q" id="chExtraQ" placeholder="약 이름 (예: 타이레놀)" style="width:100%;box-sizing:border-box"><div id="chExtraRes"></div></div>
     <div id="thread"></div>
     <p class="note">${esc(c.disclaimer)}</p>`;
   const thread=$("#thread");
   const bubble=r=>{const a=r.assistant,refusal=a.is_refusal;
     const lines=esc(a.content).split("\n").map(l=>`<div class="sent">${l}</div>`).join("");
-    const body=a.headline?`${a.headline.split("\n").map(h=>`<div class="sent" style="font-size:1.15em;font-weight:600">${esc(h)}</div>`).join("")}${a.answer_status==="ANSWERED"&&!a.content.startsWith("근거로 보여 줄 문장이 없어요")?`<details style="margin-top:12px"><summary class="note">근거 보기 (식약처 허가 문서 원문)</summary>${lines}</details>`:lines}`:lines;
+    const body=a.headline?`${a.headline.split("\n").map(h=>`<div class="sent" style="font-size:1.15em;font-weight:600">${esc(h)}</div>`).join("")}${a.answer_status==="ANSWERED"&&!a.content.startsWith("근거로 보여 줄 문장이 없어요")?`<details style="margin-top:12px"${a.headline.startsWith("함께 먹으면 안 되는 조합이 있어요")?" open":""}><summary class="note">근거 보기 (식약처 허가 문서 원문)</summary>${lines}</details>`:lines}`:lines;
     const cites=a.citations.length?`<details><summary>근거 ${a.citations.length}건</summary>${a.citations.map(x=>`<div class="note">[${x.ref_no}] ${esc(x.source_title)}<div>${esc(x.quoted_text)}</div></div>`).join("")}</details>`:"";
     const vq=a.visit_questions?`<div class="card"><b>병원·약국에 물어볼 질문</b>${a.visit_questions.map(q=>`<div class="sent">· ${esc(q)}</div>`).join("")}<button class="btn sub cp">복사</button></div>`:"";
     const fu=a.follow_up_presets.filter(x=>Q[x]).length?`<div class="note">이어서 물어보기</div>${chips(a.follow_up_presets.filter(x=>Q[x]).map(x=>({preset_code:x,question_text:Q[x]})))}`:"";
@@ -333,7 +337,8 @@ async function openChat(){try{
       ${a.skipped_note?`<div class="note">⚠ ${esc(a.skipped_note)}</div>`:""}<div class="note">${esc(a.disclaimer)}</div></div>`};
   const showSum=r=>{if(!r.summary)return;$("#sumBox").innerHTML=`<div class="card"><h2>이전 대화 요약</h2>${esc(r.summary).split("\n").map(l=>`<div class="sent">${l}</div>`).join("")}<div class="note">대화가 길어져서 간추렸어요. 답의 내용은 위 대화에서 확인하세요.</div></div>`};
   const ask=async code=>{try{const r=await j(API+`/chat/sessions/${c.session_id}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({preset_code:code,extra_item_seqs:EXTRA.map(x=>x.item_seq)})});
-    const d=document.createElement("div");d.innerHTML=bubble(r);thread.append(d);wire(d);showSum(r);d.scrollIntoView({behavior:"smooth",block:"start"})}catch(e){alert(e.message)}};
+    const d=document.createElement("div");d.innerHTML=bubble(r);thread.append(d);wire(d);showSum(r);d.scrollIntoView({behavior:"smooth",block:"start"});
+    if(Q[code]==="다른 약도 먹고 있어요"){const bx=$("#chExtra");d.after(bx);bx.classList.remove("hide");bx.scrollIntoView({behavior:"smooth",block:"center"});$("#chExtraQ").focus()}}catch(e){alert(e.message)}};
   const sendFree=async()=>{const inp=$("#freeQ"),t=inp.value.trim();if(!t)return;const b=$("#sendQ");b.disabled=true;b.textContent="찾는 중… (처음엔 몇 초 걸려요)";
     try{const r=await j(API+`/chat/sessions/${c.session_id}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:t,extra_item_seqs:EXTRA.map(x=>x.item_seq)})});
       const d=document.createElement("div");d.innerHTML=bubble(r);thread.append(d);wire(d);inp.value="";showSum(r);d.scrollIntoView({behavior:"smooth",block:"start"})}
@@ -342,6 +347,13 @@ async function openChat(){try{
     root.querySelectorAll(".cp").forEach(b=>b.onclick=async()=>{const box=b.parentElement;const t="[안심약국 정리 · 참고용]\n"+[...box.querySelectorAll(".sent")].map(x=>x.textContent).join("\n");
       try{await navigator.clipboard.writeText(t);b.textContent="복사했어요"}catch(e){b.textContent="복사할 수 없어요"}})};
   wire($("#chat"));$("#sendQ").onclick=sendFree;$("#freeQ").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)sendFree()};
+  {const xq=$("#chExtraQ");let t;xq.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{
+    const v=xq.value.trim(),res=$("#chExtraRes");if(v.length<2){res.innerHTML="";return}
+    try{const r=await j(API+"/drugs/search?q="+encodeURIComponent(v));
+      const rows=(r.results||[]).filter(c=>!EXTRA.some(x=>x.item_seq===c.item_seq)).slice(0,5);
+      res.innerHTML=rows.map(c=>`<div class="cand" data-s="${esc(c.item_seq)}" data-n="${esc(c.item_name)}"><b>${esc(c.item_name)}</b><div class="note">${esc(c.entp_name||"")} · 성분: ${esc(c.ingredient||"확인할 수 없어요")}</div><button class="btn" style="margin-top:6px">+ 이 약 추가</button></div>`).join("")||'<div class="note">찾지 못했어요. 이름을 다시 입력해 보세요.</div>';
+      res.querySelectorAll(".cand").forEach(c=>c.onclick=()=>{if(EXTRA.some(x=>x.item_seq===c.dataset.s))return;EXTRA.push({item_seq:c.dataset.s,item_name:c.dataset.n});OTHER="yes";saveExtra();openChat()});
+    }catch(e){}},300)}}
   $("#backGd2").onclick=()=>{$("#chat").classList.add("hide");$("#gd").classList.remove("hide");window.scrollTo(0,0)};
   window.scrollTo(0,0);
 }catch(e){alert(e.message)}}

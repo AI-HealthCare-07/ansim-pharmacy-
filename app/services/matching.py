@@ -107,6 +107,30 @@ def ingredient_base(name: str) -> str | None:
     return n if len(n) >= 4 and re.fullmatch(r"[가-힣A-Za-z]+", n) else None
 
 
+_OCR_FIXES = [("캡슬", "캡슐"), ("켑슐", "캡슐"), ("갭슐", "캡슐"), ("캡술", "캡슐"), ("캡숄", "캡슐")]
+
+
+def name_variants(name: str) -> list[str]:
+    """글자 읽기에서 흔한 오류를 바로잡은 이름 후보(원래 이름이 맨 앞). 예: '세레브렉스캡슬200mg' -> '세레브렉스캡슐200mg', '쎄레브렉스캡슐200mg'.
+    첫 글자의 된소리(쎄/세, 씨/시 등)는 읽는 쪽에서 구분하기 어려워 양쪽을 모두 시도한다."""
+    base = (name or "").strip()
+    out = [base]
+    fixed = base
+    for a, b in _OCR_FIXES:
+        fixed = fixed.replace(a, b)
+    if fixed != base:
+        out.append(fixed)
+    for v in list(out):
+        if v[:1] in _TENSE:
+            alt = _TENSE[v[0]] + v[1:]
+            if alt not in out:
+                out.append(alt)
+    return out
+
+
+_TENSE = {"세": "쎄", "쎄": "세", "시": "씨", "씨": "시", "사": "싸", "싸": "사"}
+
+
 SQL_INSERT_ITEM = """
 INSERT INTO document_items (document_id, line_no, raw_drug_name, raw_edi_code, drug_name, edi_code,
     dose_per_time, dose_unit, times_per_day, total_days, timing_text,
@@ -168,24 +192,32 @@ async def match_one(conn, drug: dict) -> dict:
         return {"matched_item_seq": c["item_seq"], "match_method": "EDI_EXACT", "match_score": 1.0,
                 "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
 
-    if len(name) >= 2:
-        exact = await conn.execute_query_dict(SQL_NAME_EXACT, [name])
+    for nm in name_variants(name):
+        if len(nm) < 2:
+            continue
+        exact = await conn.execute_query_dict(SQL_NAME_EXACT, [nm])
         if len(exact) == 1:  # 이름이 공식 품목명과 정확히 같고 후보가 하나뿐일 때만
             c = _cand(exact[0], 1.0)
+            if nm != name:
+                c["name_corrected"] = True  # 글자 읽기 오류를 바로잡은 이름으로 연결했다
             # match_method 제약(EDI_EXACT/NAME_TRGM/USER_SELECTED/NONE) 때문에 NAME_TRGM을 쓰고, 점수 1.0과 AUTO로 구분한다
             return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
                     "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
 
-        base = await conn.execute_query_dict(SQL_NAME_BASE, [name])
+        base = await conn.execute_query_dict(SQL_NAME_BASE, [nm])
         if len(base) == 1:
             c = _cand(base[0], 1.0)
+            if nm != name:
+                c["name_corrected"] = True  # 글자 읽기 오류를 바로잡은 이름으로 연결했다
             c["strength_unchecked"] = True  # 처방전 용량은 품목명으로 검증하지 못했다
             return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
                     "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
 
-        form = await conn.execute_query_dict(SQL_NAME_FORM, [name])
+        form = await conn.execute_query_dict(SQL_NAME_FORM, [nm])
         if len(form) == 1:
             c = _cand(form[0], 1.0)
+            if nm != name:
+                c["name_corrected"] = True  # 글자 읽기 오류를 바로잡은 이름으로 연결했다
             c["form_unchecked"] = True  # 제형 표기(정/캡슐)가 처방전과 공식 이름 중 한쪽에만 있다
             return {"matched_item_seq": c["item_seq"], "match_method": "NAME_TRGM", "match_score": 1.0,
                     "candidates": [c], "confirmed_by": "AUTO", "needs_review": False, "kind": "AUTO"}
@@ -208,8 +240,10 @@ async def match_one(conn, drug: dict) -> dict:
         by_seq[c["item_seq"]] = c
     for r in edi_rows:  # 같은 보험코드에 품목이 여럿이거나 이름이 너무 다르면 자동 확인하지 않고 후보로만 둔다
         by_seq[r["item_seq"]] = _cand(r, r["name_sim"], edi_match=True)
-    if len(name) >= 2:
-        for r in await conn.execute_query_dict(SQL_NAME, [name]):
+    for nm in name_variants(name):
+        if len(nm) < 2:
+            continue
+        for r in await conn.execute_query_dict(SQL_NAME, [nm]):
             c = _cand(r, r["score"])
             old = by_seq.get(c["item_seq"])
             if old is not None:

@@ -208,3 +208,31 @@ def test_easy_words_ungrounded_no_false_positive():
     from app.services.easy_words import ungrounded
     assert not ungrounded("시간을 지켜 먹고 위험하면 약사에게 물어보세요.", "아침 식후 30분에 먹습니다.")
     assert ungrounded("간 질환이 있으면 약사에게 물어보세요.", "졸릴 수 있습니다.")
+
+
+def test_같은_성분_효능군_중복_안내와_근거():
+    from app.services.chat_builder import answer_pairs
+    from app.services.dup_check import group_dups
+    items = [{"item_seq": "1", "item_name": "타이레놀정500밀리그램(아세트아미노펜)"}, {"item_seq": "2", "item_name": "타이레놀콜드-에스정"}, {"item_seq": "3", "item_name": "C정"}]
+    g = group_dups([{"item_seq": "1", "effect_name": "해열진통소염제"}, {"item_seq": "3", "effect_name": "해열진통소염제"}, {"item_seq": "2", "effect_name": "감기약"}],
+                   [{"item_seq": "1", "main_ingredient_code": "X1"}, {"item_seq": "2", "main_ingredient_code": "X1"}])
+    assert [d["kind"] for d in g] == ["INGREDIENT", "EFFECT"]
+    r = answer_pairs(items, [], g)
+    assert "같은 성분" in r["content"] and "같은 효능군(해열진통소염제)" in r["content"] and len(r["citations"]) == 2
+    assert "안전하다는 뜻은 아니에요" not in (r["headline"] or "").split("같은 성분")[-1]
+    assert group_dups([], []) == []
+
+
+def test_허가정보_주성분_복합제도_성분_하나만_겹치면_같은_성분():
+    from app.services.dup_check import group_dups
+    g = group_dups([], [], [{"item_seq": "1", "main_item_ingr": "[M040357]아세트아미노펜"},
+                            {"item_seq": "2", "main_item_ingr": "[M040357]아세트아미노펜|[M999]슈도에페드린염산염"}])
+    assert g == [{"kind": "INGREDIENT", "label": "아세트아미노펜", "source": "MFDS", "seqs": ["1", "2"]}]
+
+
+def test_성분_이름이_같으면_코드가_달라도_같은_성분_제형표시는_뺀다():
+    from app.services.dup_check import group_dups
+    g = group_dups([], [], [{"item_seq": "1", "main_item_ingr": "[M040353]아세트아미노펜"},
+                            {"item_seq": "2", "main_item_ingr": "[M262287]아세트아미노펜 과립"},
+                            {"item_seq": "3", "main_item_ingr": "[M1]이부프로펜"}])
+    assert g == [{"kind": "INGREDIENT", "label": "아세트아미노펜", "source": "MFDS", "seqs": ["1", "2"]}]

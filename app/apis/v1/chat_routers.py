@@ -14,6 +14,7 @@ from tortoise import connections
 from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services import easy_words, retrieval
 AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
+from app.services.dup_check import load_dups
 from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_pairs, answer_preset, build_summary, select_presets
 from app.services.chat_safety import MAX_LEN, PII_REFUSAL, classify, emergency_text, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
@@ -54,7 +55,7 @@ async def _answer(conn, code: str, items: list[dict]) -> dict:
     if code == "GEN-INTERACT":
         seqs = [i["item_seq"] for i in items]
         pairs = await conn.execute_query_dict(SQL_PAIRS, [seqs]) if len(seqs) >= 2 else []
-        return answer_pairs(items, pairs)
+        return answer_pairs(items, pairs, await load_dups(conn, seqs))
     return answer_preset(code, items)
 
 

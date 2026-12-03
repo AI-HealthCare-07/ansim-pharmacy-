@@ -9,6 +9,8 @@ main{max-width:640px;margin:0 auto;padding:16px}
 h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:0}
 .card{background:var(--mint);border-radius:14px;padding:14px;margin:12px 0}
 .card.warn{border-left:6px solid var(--warn)}
+.card.plain{background:var(--bg);border:1px solid var(--line)}
+.tag.plain{background:#fff;border:1px solid var(--line)}@media(prefers-color-scheme:dark){.tag.plain{background:var(--bg)}}
 .card.mq{background:var(--mqbg);border:2px solid var(--mqedge)}
 .card.mq .mqlist{background:var(--mqin);border-radius:10px;padding:8px 10px;margin:8px 0}
 .card.mq h2{display:inline-block;font-size:18px;border-bottom:4px solid var(--mqline);padding-bottom:3px;margin-bottom:8px}
@@ -280,15 +282,15 @@ function openMoreDoc(g){
       const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
       const d=await j(API+`/documents/${u.document_id}/items`);
       const who=(await j(API+`/documents/${DOC}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
-      m("");
-      if(who==="DIFFERENT"){$("#d2res").innerHTML=`<div class="sent em"><b>처음 서류와 다른 사람의 서류로 보여요.</b><div class="note">생년월일이 달라서 합치지 않았어요. 같은 사람의 서류인지 다시 확인해 주세요.</div></div>`;$("#d2go").disabled=false;return}
+      m("");$("#d2go").textContent="읽기 완료 ↓ 아래를 확인해 주세요";
+      if(who==="DIFFERENT"){$("#d2res").innerHTML=`<div class="sent em"><b>처음 서류와 다른 사람의 서류로 보여요.</b><div class="note">생년월일이 달라서 합치지 않았어요. 같은 사람의 서류인지 다시 확인해 주세요.</div></div>`;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
       const note={SAME:"이름과 생년월일이 처음 서류와 같아서 같은 사람의 서류로 확인했어요.",LIKELY:"생년월일이 처음 서류와 같아요. 이름은 확인하지 못했어요.",UNKNOWN:"이 서류에서는 이름·생년월일을 읽지 못해 같은 사람인지 확인할 수 없어요."}[who]||"";
       const show=()=>showMerge(g,u,st,d,note);
       if(who==="UNKNOWN"){
         $("#d2res").innerHTML=`<div class="note">${esc(note)}</div><label><input type="checkbox" id="d2same"> 이 서류는 처음 서류와 같은 사람의 서류예요</label><button class="btn" id="d2ok" disabled>확인하고 보기</button><div class="note">다른 사람의 서류를 합치면 안내가 틀릴 수 있어요.</div>`;
         $("#d2same").onchange=()=>{$("#d2ok").disabled=!$("#d2same").checked};$("#d2ok").onclick=show;
       }else show();
-    }catch(e){m(e.message);$("#d2go").disabled=false}
+    }catch(e){m(e.message);$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작"}
   };
 }
 function showMerge(g,u,st,d,note){
@@ -330,6 +332,7 @@ async function openGuide(){try{
   const dxBox=`<div class="card" id="dxBox" style="display:none"><b>서류에 적힌 병명</b><div id="dxBody"></div><div id="dxNotes"></div></div>`;
   const ask1=OTHER?`<div class="note">${OTHER==="yes"?(EXTRA.length?`다른 약 ${EXTRA.length}개를 넣어서 안내서를 만들었어요.`:"다른 약·영양제가 있다고 답하셨어요. 아래에서 약을 추가하면 안내서에 함께 넣어요."):OTHER==="no"?"다른 약·영양제가 없다고 답하셨어요.":"다음에 답하기로 하셨어요."}</div>${OTHER==="yes"?extraBox:""}`
     :`<div class="card"><b>${esc(q.text)}</b><div class="note">${esc(q.note)}</div>${q.choices.map(c=>`<button class="btn sub oth" data-v="${c.value}">${esc(c.label)}</button>`).join("")}</div>`;
+  const dupg=(g.dup_groups||[]).map(d=>`<div class="sent"><span class="tag plain">같은 성분·효능군</span> <b>${esc(d.drugs.join(" + "))}</b><div>${esc(d.text)}</div><div class="note">출처: ${esc(d.source)}. 겹쳐 먹는 건 아닌지 약사에게 확인하세요.</div></div>`).join("");
   const pairs=g.pairs.length?g.pairs.map(p=>`<div class="sent em"><span class="tag red">함께 복용 금기</span> <b>${esc(p.drug_a)} + ${esc(p.drug_b)}</b>${p.text?'<div>'+esc(p.text)+"</div>":""}${p.remark?'<div class="note">'+esc(p.remark)+"</div>":""}${refs(p.ref)}</div>`).join("")
     :`<div class="note">${esc(g.pairs_note||"")}</div>`;
   const items=g.items.map(it=>{
@@ -349,7 +352,7 @@ async function openGuide(){try{
     ${dxBox}
     <div class="card" id="easyBox"><h2>쉬운 약 설명 <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 아래에서 확인하세요.">[AI 작성]</span></h2><div class="note">쉬운 말로 풀어 쓰는 중이에요…</div></div>
     <div class="card"><h2>① 나에게 맞춘 의약품 정보</h2><div class="note">식약처 고시 의약품 적정사용(DUR) 정보 기준</div>${g.anticancer_note?`<div class="sent em"><b>항암제 안내</b><div>${esc(g.anticancer_note)}</div></div>`:""}${g.rare_note?`<div class="sent em"><b>희귀의약품 안내</b><div>${esc(g.rare_note)}</div></div>`:""}${(g.approval_notes||[]).map(n=>`<div class="sent em"><b>${esc(n.title)}</b><div>${esc(n.drugs.join(", "))}: ${esc(n.text)}</div></div>`).join("")}
-      ${skipped}${pairs}${items}${g.check_scope_notes.map(n=>`<div class="note">· ${esc(n)}</div>`).join("")}</div>
+      ${skipped}${pairs}${dupg}${items}${g.check_scope_notes.map(n=>`<div class="note">· ${esc(n)}</div>`).join("")}</div>
     <div class="card"><h2>② 의약품 허가 정보</h2><div class="note">식약처 의약품 제품 허가정보 원문이에요</div>
       <div class="tabs">${tabs}</div>${panes}</div>
     ${excl?`<div class="note">AI 안내를 받지 않기로 하신 약 ${excl}개는 안내서에 넣지 않았어요.</div>`:""}
@@ -382,7 +385,8 @@ async function openGuide(){try{
 async function openSchedule(){try{
   const ex={};EXTRA.filter(x=>x.doc).forEach(x=>{(ex[x.doc]=ex[x.doc]||[]).push(x.item_seq)});
   const exl=Object.entries(ex).map(([document_id,item_seqs])=>({document_id,item_seqs}));
-  const r=exl.length?await j(API+`/documents/${DOC}/schedule`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({extra:exl})}):await j(API+`/documents/${DOC}/schedule`);
+  const adl=EXTRA.filter(x=>!x.doc).map(x=>x.item_seq);
+  const r=(exl.length||adl.length)?await j(API+`/documents/${DOC}/schedule`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({extra:exl,added_seqs:adl})}):await j(API+`/documents/${DOC}/schedule`);
   $("#gd").classList.add("hide");$("#sch").classList.remove("hide");
   const t=r.table;const fmt=d=>d?`${+d.slice(5,7)}/${+d.slice(8,10)}`:"";
   let saved={};try{saved=JSON.parse(localStorage.getItem("sch_"+DOC)||"{}")}catch(e){}
@@ -396,7 +400,9 @@ async function openSchedule(){try{
   $("#sch").innerHTML=`<div class="row"><button class="btn sub" id="backGd">← 안내서로</button></div>
     <h1>복약 시간표</h1><p class="note">${esc(r.note)}</p>${(r.merge_notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join("")}<p class="note">${t.start_date?`처방일(${esc(t.start_date)})부터 계산했어요.`:esc(t.start_note)} ${esc(t.time_note)}</p>
     ${r.empty?'<div class="card">시간표에 넣을 약이 없어요.</div>':tbl}
-    ${t.pair_note?`<p class="note">${esc(t.pair_note)}</p>`:""}${fnotes}
+    ${t.pair_note?`<p class="note">${esc(t.pair_note)}</p>`:""}
+    ${(r.dup_notes||[]).length?`<div class="card plain"><h2>같은 성분·같은 효능군으로 올라 있는 약</h2>${r.dup_notes.map(n=>`<div class="sent">${esc(n)}</div>`).join("")}<p class="note">겹쳐 먹는 건 아닌지 약사에게 확인하세요. 목록에 없다고 안전하다는 뜻은 아니에요.</p></div>`:""}
+    ${(r.added_items||[]).length?`<div class="card"><h2>직접 추가했거나 시간을 정하지 못한 약</h2><p class="note">처방에서 복용 방법을 찾지 못해 시간표 칸에는 넣지 않았어요. 식약처 허가 문서의 용법 원문을 보여 드려요. 정확한 시간은 약사에게 확인하세요.</p>${r.added_items.map(a=>`<div class="sent"><b>${esc(a.item_name)}</b>${a.usage.length?a.usage.map(u=>`<div class="note">${esc(u)}</div>`).join(""):'<div class="note">허가 문서에서 용법을 찾지 못했어요. 약사에게 확인하세요.</div>'}</div>`).join("")}</div>`:""}${fnotes}
     ${t.columns.length?`<div class="card"><h2>알림 받기</h2><p class="note">위 표의 시각(바꾼 시각이 있으면 그 시각)으로 캘린더 알림 파일을 만들어요. 파일을 열면 휴대폰·컴퓨터 캘린더에 매일 알림이 등록돼요. 알림에는 약 이름이 들어가지 않고 "복약 시각이에요"만 표시돼요. 파일은 서버에 저장되지 않고 내 기기로만 내려받아요. 캘린더에 넣으면 그 캘린더의 동기화 설정을 따라요. 표의 시각은 예시이니, 처방 안내와 다르면 시각을 먼저 바꿔 주세요.</p><button class="btn" id="dlIcs">알림 파일(.ics) 받기</button> <button class="btn sub" id="onNt">이 화면에서 알림 켜기</button> <button class="btn sub" id="tstNt">10초 뒤 테스트 알림</button><p class="note" id="ntMsg">화면에서 켜는 알림은 이 화면(브라우저)이 열려 있을 때만 와요. 앱을 닫아도 오는 알림은 이후에 추가할 예정이에요.</p></div>`:""}
     ${r.unscheduled.length?`<div class="card warn"><h2>칸에 나누지 못한 약</h2>${r.unscheduled.map(u=>`<div class="sent"><b>${esc(u.drug_name)}</b><div class="note">${esc(u.reason)}</div></div>`).join("")}</div>`:""}`;
   const dl=$("#dlIcs");if(dl)dl.onclick=()=>{

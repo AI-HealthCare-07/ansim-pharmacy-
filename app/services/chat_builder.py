@@ -349,8 +349,8 @@ def answer_decision(code: str, items: list[dict]) -> dict:
                    headline=_call("약마다 허가 문서를 확인한 결과예요.") + "\n" + "\n".join(heads), visit=visit)
 
 
-def answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
-    res = _answer_pairs(items, pairs)
+def answer_pairs(items: list[dict], pairs: list[dict], dups: list[dict] | None = None) -> dict:
+    res = _answer_pairs(items, pairs, dups)
     if any(i.get("anticancer") for i in items):  # 항암제: 병용 요법 승인 기준은 이 서비스가 확인하지 못한다
         from app.services.guide_builder import ANTICANCER_NOTE
         res["headline"] = (res["headline"] or "") + "\n" + ANTICANCER_NOTE
@@ -364,7 +364,7 @@ def answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
     return res
 
 
-def _answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
+def _answer_pairs(items: list[dict], pairs: list[dict], dups: list[dict] | None = None) -> dict:
     """처방 약과 직접 추가한 약을 합친 목록에서 식약처 고시의 병용 금기 조합을 원문 그대로 보여 준다(2026-12-02).
     pairs: [{item_seq_a, item_seq_b, prohbt_content, remark}]"""
     name = {i["item_seq"]: PAREN_RE.sub("", i["item_name"]).strip() for i in items}
@@ -374,11 +374,13 @@ def _answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
         return _result("ANSWERED", "약이 하나라서 함께 먹는 약의 조합은 확인할 수 없어요. 다른 약이 있으면 안내서에서 '다른 약이 있어요'로 추가해 보세요.",
                        follow=follow, visit=visit,
                        headline="약이 하나라서 함께 먹는 약의 조합은 확인할 수 없어요. 다른 약이 있으면 약사에게 꼭 알려 주세요.")
-    if not pairs:
+    dups = [d for d in (dups or []) if len({q for q in d["seqs"] if q in name}) >= 2]
+    if not pairs and not dups:
         return _result("ANSWERED", "올려 주신 약(추가한 약 포함)끼리는 식약처 금기·주의 정보에서 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요.",
                        follow=follow, visit=visit,
                        headline="올려 주신 약끼리는 함께 먹으면 안 된다고 올라 있는 조합이 없어요. 안전하다는 뜻은 아니에요. 처방에 없는 약·영양제는 약사에게 확인하세요.")
-    cites, lines, seen = [], [], set()
+    from app.services.guide_builder import _josa
+    cites, lines, seen, vq = [], [], set(), []
     for p in pairs:
         key = (frozenset((p["item_seq_a"], p["item_seq_b"])), (p.get("prohbt_content") or "").strip())
         if key in seen:  # (A,B)와 (B,A)로 두 번 들어온 같은 조합은 한 번만
@@ -388,6 +390,29 @@ def _answer_pairs(items: list[dict], pairs: list[dict]) -> dict:
         quoted = (p.get("prohbt_content") or "").strip() or "식약처 고시에 함께 복용 금기 조합으로 올라 있어요."
         n = _cite(cites, f"함께 복용 금기 ({a} + {b})", quoted, prefix="식약처 고시 의약품 적정사용(DUR) 정보 – ")
         lines.append(f"· {a} + {b}: 함께 먹으면 안 되는 조합으로 올라 있어요. [{n}]")
+        vq.append(f"{a}{_josa(a, '과', '와')} {b}{_josa(b, '을', '를')} 함께 먹어도 되나요? (식약처 금기 조합으로 올라 있다고 해요)")
     names = [ln.split(":")[0].lstrip("· ") for ln in lines]  # 어떤 약끼리인지 첫 화면에서 바로 보이게
-    return _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=visit,
-                   headline="함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in names))
+    dup_names = []
+    for d in dups:  # 같은 성분·같은 효능군: 공식 자료에 올라 있는 것만
+        group = " + ".join(name[q] for q in d["seqs"] if q in name)
+        if d["kind"] == "INGREDIENT":
+            lab = f"({d['label']})" if d.get("label") else ""
+            if d.get("source") == "MFDS":
+                n = _cite(cites, f"같은 주성분 ({group})", f"허가정보 주성분에 같은 성분이 들어 있어요: {d['label']}", prefix="식약처 의약품 제품 허가정보 – ")
+            else:
+                n = _cite(cites, f"같은 주성분 ({group})", "건강보험심사평가원 약가 정보에서 주성분코드가 같은 품목이에요.", prefix="건강보험심사평가원 약가 마스터 – ")
+            lines.append(f"· {group}: 같은 성분{lab}이 들어 있는 약으로 올라 있어요. 겹쳐 먹는 건 아닌지 약사에게 확인하세요. [{n}]")
+        else:
+            n = _cite(cites, f"같은 효능군 ({group})", f"효능군: {d['label']}", prefix="식약처 고시 의약품 적정사용(DUR) 효능군 중복 정보 – ")
+            lines.append(f"· {group}: 같은 효능군({d['label']})으로 올라 있어요. 같은 계열 약을 함께 먹는 건 아닌지 약사에게 확인하세요. [{n}]")
+        why = f"같은 성분: {d['label']}" if d["kind"] == "INGREDIENT" and d.get("label") else ("같은 성분" if d["kind"] == "INGREDIENT" else f"같은 효능군: {d['label']}")
+        dup_names.append(f"{group} ({why})")
+        vq.append(f"{group}: {why.replace(': ', '(') + ')' if ': ' in why else why}이라고 올라 있어요. 함께 먹어도 되는지, 겹쳐 먹는 건 아닌지 알려 주세요.")
+    head = []
+    if names:
+        head.append("함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in names))
+    else:
+        head.append("함께 먹으면 안 된다고 올라 있는 조합은 없어요. 안전하다는 뜻은 아니에요.")
+    if dup_names:
+        head.append("같은 성분이거나 같은 효능군으로 올라 있는 약이 있어요. 겹쳐 먹는 건 아닌지 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in dup_names))
+    return _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=vq + visit, headline="\n".join(head))

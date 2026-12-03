@@ -115,6 +115,9 @@ class _Cites:
         return n
 
 
+PAREN_RE_G = re.compile(r"\(.*?\)")
+
+
 def _josa(word: str, with_final: str, without_final: str) -> str:
     """마지막 글자에 받침이 있으면 with_final, 없으면 without_final(한글이 아니면 without_final)."""
     ch = (word or " ")[-1]
@@ -129,7 +132,7 @@ def _fmt_date(s) -> str | None:
 
 
 def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | None = None,
-                   other_meds: str | None = None) -> dict:
+                   other_meds: str | None = None, dups: list[dict] | None = None) -> dict:
     """items: [{item_id, drug_name, item_seq, item_name, entp_name, ee, ud, storage, change_date,
                 warnings:[{warning_type, article_title, sentence, is_emergency, life_flags}],
                 dur_items:[{dur_type, prohbt_content, remark, notification_date}], status:{...}|None}]
@@ -215,6 +218,17 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     for p in out_pairs:
         ask.append({"question": f"{p['drug_a']}{_josa(p['drug_a'], '과', '와')} {p['drug_b']}{_josa(p['drug_b'], '을', '를')} 함께 먹어도 되나요?",
                     "reason": "식약처 금기·주의 정보에 함께 먹으면 안 되는 조합으로 올라 있어요."})
+    out_dups = []
+    for d in dups or []:  # 같은 성분·같은 효능군: 공식 자료에 올라 있는 것만(dup_check)
+        nm = [PAREN_RE_G.sub("", name_of[q]).strip() for q in d["seqs"] if q in name_of]
+        if len(nm) < 2:
+            continue
+        group = " + ".join(nm)
+        why = (f"같은 성분({d['label']})" if d.get("label") else "같은 주성분") if d["kind"] == "INGREDIENT" else f"같은 효능군({d['label']})"
+        src = ("식약처 의약품 제품 허가정보" if d.get("source") == "MFDS" else "건강보험심사평가원 약가 정보") if d["kind"] == "INGREDIENT" else "식약처 DUR 효능군 중복 정보"
+        out_dups.append({"drugs": nm, "text": f"{why}으로 올라 있어요.", "source": src})
+        ask.append({"question": f"{group}: {why}이라고 올라 있어요. 함께 먹어도 되는지, 겹쳐 먹는 건 아닌지 알려 주세요.",
+                    "reason": f"{src}에 올라 있는 항목이에요."})
     for sk in skipped or []:
         ask.append({"question": f"{sk['drug_name']}은 어떤 약인가요?", "reason": sk["reason"] + "."
                     if not sk["reason"].endswith(("요", ".")) else sk["reason"]})
@@ -241,8 +255,8 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
         "emergency_notice": EMERGENCY_NOTICE, "disclaimer": DISCLAIMER, "service_scope": SERVICE_SCOPE,
         "off_label_note": OFF_LABEL_NOTE, "check_scope_notes": CHECK_SCOPE_NOTES,
         "emergency_items": emergency, "other_meds_question": OTHER_MEDS_QUESTION,
-        "items": out_items, "pairs": out_pairs, "skipped": skipped or [],
-        "pairs_note": None if out_pairs else NO_ALERT,
+        "items": out_items, "pairs": out_pairs, "dup_groups": out_dups, "skipped": skipped or [],
+        "pairs_note": None if out_pairs else ("함께 먹으면 안 된다고 올라 있는 조합은 없어요. 안전하다는 뜻은 아니에요." if out_dups else NO_ALERT),
         "ask_professional": ask,
         "citations": cites.items,
     }

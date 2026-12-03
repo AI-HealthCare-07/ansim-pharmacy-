@@ -59,6 +59,9 @@ REFUSALS = {
     "BND-DOUBLE": ("빠뜨린 약을 한꺼번에 먹는 등 양이나 시간을 바꾸는 일은 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_DOUBLE_DOSE", ["SIT-MISSED"]),
     "BND-SUBST": ("다른 약으로 바꿔 먹어도 되는지는 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_SUBSTITUTE", ["SIT-OTHERDRUG"]),
     "BND-WHY": ("왜 이 약이 처방됐는지, 병과 맞는지는 여기서 판단하지 않아요. 처방한 의사에게 물어보세요.", "RULE_DIAGNOSIS", []),
+    "BND-RECOMMEND": ("어떤 약을 먹으면 좋은지 추천하거나 처방 없이 먹어도 되는지는 여기서 답할 수 없어요. 증상이 있으면 의사나 약사와 상의하세요.", "RULE_RECOMMEND", []),
+    "BND-OTHER": ("처방받은 사람의 약을 다른 사람이 먹어도 되는지는 여기서 답할 수 없어요. 의사나 약사에게 확인하세요.", "RULE_OTHER_PERSON", []),
+    "BND-EFFECT": ("이 약으로 낫는지, 보험이 적용되거나 승인되는지는 여기서 판단하지 않아요. 의사나 약사에게 확인하세요.", "RULE_EFFECT_APPROVAL", []),
 }
 VISIT_QUESTIONS = {
     "SIT-STOMACH": ["약을 먹고 속이 불편한데, 먹는 시간이나 방법을 바꿔야 하는지 알려 주세요.",

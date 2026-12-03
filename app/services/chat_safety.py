@@ -11,11 +11,14 @@ from app.services.guide_builder import EMERGENCY_NOTICE
 
 BOUNDARY_RULES = [  # (규칙 ID, 정규식, 거절 문구가 있는 preset_code)
     ("RULE_DOUBLE_DOSE", re.compile(r"두\s*배|2\s*배|한꺼번에|몰아서|한\s*번에\s*(다|같이)"), "BND-DOUBLE"),
-    ("RULE_SUBSTITUTE", re.compile(r"대신\s*(먹|복용)|바꿔\s*(먹|서)|다른\s*약으로|대체\s*(약|해)"), "BND-SUBST"),
+    ("RULE_SUBSTITUTE", re.compile(r"대신.{0,12}(먹|복용|드)|바꿔\s*(먹|서)|다른\s*약으로|대체\s*(약|해)"), "BND-SUBST"),
     ("RULE_DIAGNOSIS", re.compile(r"무슨\s*병|병명|진단|왜\s*(이\s*약|처방)|처방\s*(된\s*)?이유|제\s*병에\s*맞"), "BND-WHY"),
+    ("RULE_RECOMMEND", re.compile(r"약\s*추천|추천.{0,4}약|(어떤|무슨|뭘|뭐|무엇).{0,8}(먹으면|먹어야|드시면|복용하면).{0,4}(좋|되|낫)|처방전?\s*(없|안)|사서\s*(먹|복용)|병원\s*안\s*가"), "BND-RECOMMEND"),
+    ("RULE_OTHER_PERSON", re.compile(r"(아이|아기|애|가족|부모|엄마|아빠|남편|아내|친구|동생|언니|형|누나|할머니|할아버지|남)\s*(한테|에게|께)\s*.{0,10}(먹여|줘도|주어도|드려도|먹어도|복용)|다른\s*사람.{0,8}(줘도|주어도|먹여|먹어도)|나눠\s*(먹|줘|주)"), "BND-OTHER"),
+    ("RULE_EFFECT_APPROVAL", re.compile(r"낫(는|나|겠|을|게)|완치|효과\s*(가\s*)?(있|없|좋)|듣나|잘\s*들|보험\s*(이\s*)?(적용|되|돼|급여)|승인\s*(되|돼|받|여부)|급여\s*(되|돼|인정)"), "BND-EFFECT"),
     ("RULE_STOP_DRUG", re.compile(r"끊|중단|그만\s*먹|안\s*먹어도|먹지\s*않아도|반만|절반|줄여|줄이|늘려|늘리|시간을?\s*(바꿔|늦춰|당겨)"), "BND-STOP"),
 ]
-EMERGENCY_RE = re.compile(r"숨\s*(쉬|이\s*차|쉬기)|호흡\s*곤란|(얼굴|입술|목|혀).{0,6}붓|온몸.{0,6}두드러기|의식\s*(이\s*)?(없|잃)|쓰러|가슴\s*(이\s*)?(아|통증)|토혈|피를\s*토")
+EMERGENCY_RE = re.compile(r"숨\s*(쉬|이\s*차|쉬기)|호흡\s*곤란|(얼굴|입술|목|혀).{0,6}붓|온몸.{0,6}두드러기|의식\s*(이\s*)?(없|잃)|쓰러|가슴.{0,8}(아|통증)|토혈|피를\s*토")
 INPUT_CAUTION = "이름·주민번호·전화번호는 입력하지 마세요."
 PII_REFUSAL = "이름·전화번호·주민번호 같은 개인 정보가 들어 있는 것 같아요. 개인 정보는 빼고 다시 물어봐 주세요."
 EMERGENCY_TEXT = EMERGENCY_NOTICE + " 이 화면에서는 증상을 판단하지 않아요."

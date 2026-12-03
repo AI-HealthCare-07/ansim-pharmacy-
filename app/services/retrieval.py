@@ -11,10 +11,11 @@ import logging
 import re
 
 MODEL_NAME = "intfloat/multilingual-e5-small"
-MIN_SCORE = 0.87  # e5는 점수가 전반적으로 높다(관련 0.86, 무관 0.80). 시연 질문으로 다시 맞춘다
+MIN_SCORE = 0.85  # 12/3 시연 약 3종으로 측정: 관련 질문 1등 0.84~0.89, 무관 0.79~0.87(가격·보험은 규칙으로 먼저 거절). scripts/calibrate_rag.py
 MARGIN = 0.04     # 1등 점수에서 이 안에 드는 문장만 보여 준다
 TOP_K = 3
 MAX_PASSAGE_LEN = 500
+TABLE_NOTE = "표로 된 내용은 여기에 옮기지 않았어요. 허가 원문이나 약사에게 확인해 주세요."  # guide_builder와 같은 안내 문구(검색 대상이 아니다)
 MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")
 
 log = logging.getLogger("uvicorn.error")
@@ -41,7 +42,7 @@ def build_passages(items: list[dict]) -> list[dict]:
         texts = [("USAGE", p) for p in it.get("ud") or []] + [(w["warning_type"], w["sentence"]) for w in it.get("warnings") or []]
         for kind, t in texts:
             t = (t or "").strip()
-            if not t or len(t) > MAX_PASSAGE_LEN or MARKUP_RE.search(t) or (it["item_name"], t) in seen:
+            if not t or len(t) > MAX_PASSAGE_LEN or MARKUP_RE.search(t) or t == TABLE_NOTE or (it["item_name"], t) in seen:
                 continue
             seen.add((it["item_name"], t))
             out.append({"item_name": it["item_name"], "kind": kind, "text": t})

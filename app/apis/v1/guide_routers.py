@@ -194,7 +194,7 @@ async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
         if not med:
             continue
         m = med[0]
-        efficacy = " ".join(permit_paragraphs(m["ee"])[:3]) or (m["e_efcy"] or "").strip()
+        efficacy = " ".join(permit_paragraphs(m["ee"], True)[:3]) or (m["e_efcy"] or "").strip()
         usage = " ".join(permit_paragraphs(m["ud"])[:3]) or (m["e_use"] or "").strip()
         timing = (r.get("timing_text") or "").strip()
         if timing:

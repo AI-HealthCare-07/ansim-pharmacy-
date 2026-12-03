@@ -163,3 +163,36 @@ def test_상담_병용_답_방향만_다른_중복은_한_번만():
     pairs = [{"item_seq_a": "1", "item_seq_b": "2", "prohbt_content": "위장관계"}, {"item_seq_a": "2", "item_seq_b": "1", "prohbt_content": "위장관계"}]
     res = answer_pairs(items, pairs)
     assert res["content"].count("가정 + 나주") + res["content"].count("나주 + 가정") == 1
+
+
+def test_한약_건강식품_질문은_살펴볼_수_없다고_알리고_질문을_만든다():
+    from app.services.chat_builder import answer_preset
+    h = answer_preset("SUP-HERBAL", [])
+    f = answer_preset("SUP-FOOD", [])
+    assert "살펴볼 수 없어요" in h["content"] and "한약" in h["visit_questions"][0] and not h["citations"]
+    assert "살펴볼 수 없어요" in f["content"] and "건강식품" in f["visit_questions"][0]
+
+
+def test_효능_효과_답은_허가_원문만_보여_준다():
+    from app.services.chat_builder import answer_preset
+    items = [{"item_seq": "1", "item_name": "가정", "ee": ["관절염의 증상과 징후의 완화"]},
+             {"item_seq": "2", "item_name": "나정", "ee": []}]
+    r = answer_preset("GEN-EFFICACY", items)
+    assert r["answer_status"] == "ANSWERED" and "처방한 의사와 조제한 약사에게" in r["headline"]
+    assert r["citations"][0]["quoted_text"] == "관절염의 증상과 징후의 완화" and "나정: 허가 문서에서 효능·효과 문구를 찾지 못했어요" in r["content"] and len(r["citations"]) == 1
+    assert answer_preset("GEN-EFFICACY", [items[1]])["answer_status"] == "NO_EVIDENCE"
+    mix = [{"item_seq": "1", "item_name": "가정", "ee": ["* 180 mg", "알레르기 피부질환 관련 증상의 완화"]}, items[1]]
+    r2 = answer_preset("GEN-EFFICACY", mix)
+    assert "* 180 mg" not in r2["content"] and "나정: 허가 문서에서 효능·효과 문구를 찾지 못했어요" in r2["content"]
+
+
+def test_효능_본문이_ARTICLE_제목에만_있어도_읽는다():
+    from app.services.guide_builder import permit_paragraphs
+    xml = ('<DOC title="효능효과" type="EE"><SECTION title="">'
+           '<ARTICLE title="1. 골관절염(퇴행관절염)의 증상이나 징후의 완화" />'
+           '<ARTICLE title="2. 급성 통증의 완화" /></SECTION></DOC>')
+    assert permit_paragraphs(xml) == []  # 용법·주의 본문에는 제목을 섞지 않는다
+    got = permit_paragraphs(xml, include_titles=True)
+    assert got == ["1. 골관절염(퇴행관절염)의 증상이나 징후의 완화", "2. 급성 통증의 완화"]
+    xml2 = '<DOC type="EE"><SECTION><ARTICLE title=""><PARAGRAPH tagName="p">알레르기 비염 증상 완화</PARAGRAPH></ARTICLE></SECTION></DOC>'
+    assert permit_paragraphs(xml2, include_titles=True) == ["알레르기 비염 증상 완화"]

@@ -70,8 +70,12 @@ def is_anticancer(class_no, class_name, atc_code=None) -> bool:
 DUR_NO_TEXT = "식약처 고시에 올라 있는 항목이에요. 구체적인 내용은 약사에게 확인해 주세요."  # 약사 확인 대상
 
 
-def permit_paragraphs(xml_text: str | None) -> list[str]:
-    """허가 본문 XML(효능·용법)을 문단 원문 목록으로. 비었거나 읽을 수 없으면 빈 목록."""
+def permit_paragraphs(xml_text: str | None, include_titles: bool = False) -> list[str]:
+    """허가 본문 XML(효능·용법)을 문단 원문 목록으로. 비었거나 읽을 수 없으면 빈 목록.
+
+    include_titles=True: 효능·효과처럼 내용이 ARTICLE 제목(title)에만 적힌 약(예: 쎄레브렉스·리리카)도
+    제목을 문서 순서대로 함께 읽는다. 용법·주의 본문에는 쓰지 않는다(제목이 소제목이라 섞이면 안 된다).
+    """
     if not (xml_text or "").strip():
         return []
     try:
@@ -79,7 +83,14 @@ def permit_paragraphs(xml_text: str | None) -> list[str]:
     except ET.ParseError:
         return []
     out, had_table = [], False
-    for p in root.iter("PARAGRAPH"):
+    for p in root.iter():
+        if p.tag == "ARTICLE" and include_titles:
+            t = _clean(p.get("title") or "")
+            if t and not MARKUP_RE.search(t) and t not in out:
+                out.append(t)
+            continue
+        if p.tag != "PARAGRAPH":
+            continue
         s = _clean("".join(p.itertext()))
         if s and MARKUP_RE.search(s):
             had_table = True  # 표 태그가 섞인 문단은 보여 주지 않고 한 줄로만 알린다
@@ -129,7 +140,7 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     for it in items:
         title = f"식약처 의약품 제품 허가정보 – {it['item_name']}"
         base = _fmt_date(it.get("change_date"))
-        ee, ud = permit_paragraphs(it.get("ee")), permit_paragraphs(it.get("ud"))
+        ee, ud = permit_paragraphs(it.get("ee"), True), permit_paragraphs(it.get("ud"))
         storage = (it.get("storage") or "").strip()
         sec = {
             "efficacy": {"paragraphs": ee, "ref": cites.add("PERMIT", title, base) if ee else None},

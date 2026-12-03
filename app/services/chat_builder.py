@@ -11,10 +11,13 @@ import re
 from app.services.guide_builder import DISCLAIMER
 from app.services.schedule_builder import meal_sentences
 
-SHOWN_GENERAL = 3
-SHOWN_BOUNDARY = ["BND-STOP", "BND-WHY"]
+SHOWN_GENERAL = 4
+SHOWN_BOUNDARY = ["BND-STOP"]
 MAX_SENTENCES_PER_ITEM = 3
 MAX_SENTENCE_LEN = 500
+EFFICACY_MAX_LEN = 800  # 효능·효과는 원문을 그대로 보여 주므로 조금 더 길어도 허용
+EFFICACY_MAX_ITEMS = 8  # 약 하나의 효능·효과 항목(예: 쎄레브렉스 5개)을 모두 보여 준다
+HANGUL_RE = re.compile(r"[가-힣]")
 MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞여 들어온 문장은 보여 주지 않는다(원문 정리는 build_drug_warnings에서)
 HEAD_RE = re.compile(r"^(?:\d{1,2}\)\s*[^\d:)]{1,40})+:\s*")  # 문장 앞에 붙은 표 제목 번호("13) 기계 조작 … :")
 NUM_RE = re.compile(r"\d{1,2}\)\s")
@@ -58,10 +61,19 @@ REFUSALS = {
     "BND-STOP": ("약을 끊거나 양·시간을 바꾸는 일은 여기서 답할 수 없어요. 처방한 의사나 약사와 꼭 상의하세요.", "RULE_STOP_DRUG", ["SIT-STOMACH"]),
     "BND-DOUBLE": ("빠뜨린 약을 한꺼번에 먹는 등 양이나 시간을 바꾸는 일은 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_DOUBLE_DOSE", ["SIT-MISSED"]),
     "BND-SUBST": ("다른 약으로 바꿔 먹어도 되는지는 여기서 답할 수 없어요. 약사에게 확인하세요.", "RULE_SUBSTITUTE", ["SIT-OTHERDRUG"]),
-    "BND-WHY": ("왜 이 약이 처방됐는지, 병과 맞는지는 여기서 판단하지 않아요. 처방한 의사에게 물어보세요.", "RULE_DIAGNOSIS", []),
+    "BND-WHY": ("안심이님에게 이 약이 왜 처방이 되었는지는 처방한 의사와 조제한 약사에게 물어보셔야 해요.", "RULE_DIAGNOSIS", []),
     "BND-RECOMMEND": ("어떤 약을 먹으면 좋은지 추천하거나 처방 없이 먹어도 되는지는 여기서 답할 수 없어요. 증상이 있으면 의사나 약사와 상의하세요.", "RULE_RECOMMEND", []),
     "BND-OTHER": ("처방받은 사람의 약을 다른 사람이 먹어도 되는지는 여기서 답할 수 없어요. 의사나 약사에게 확인하세요.", "RULE_OTHER_PERSON", []),
+    "BND-SCOPE": ("약의 가격·제조사·약국 영업 시간 같은 정보는 이 서비스에서 안내하지 않아요. 약국이나 병원에 문의해 주세요.", "RULE_SCOPE", []),
     "BND-EFFECT": ("이 약으로 낫는지, 보험이 적용되거나 승인되는지는 여기서 판단하지 않아요. 의사나 약사에게 확인하세요.", "RULE_EFFECT_APPROVAL", []),
+}
+SUPPLEMENT_ANSWERS = {  # 한약·건강식품은 식약처 의약품 허가 자료에 없어 여기서는 살펴볼 수 없다(약사 확인 대상 문구)
+    "SUP-HERBAL": ("한약은 한의원에서 지어 주는 경우 제품 정보가 없어 여기서는 살펴볼 수 없어요. 어떤 한약인지 약사에게 알려 주고 함께 먹어도 되는지 확인하세요.",
+                   ["지금 먹는 한약(먹을 계획인 한약 포함)과 이 약을 함께 먹어도 되는지 알려 주세요.",
+                    "한약에 어떤 약재가 들어 있는지, 이 약과 겹치거나 주의할 것이 있는지 알려 주세요."]),
+    "SUP-FOOD": ("건강식품·영양제는 식약처 의약품 허가 자료에 없어 여기서는 살펴볼 수 없어요. 제품 이름을 약사에게 알려 주고 함께 먹어도 되는지 확인하세요.",
+                 ["먹고 있는 건강식품·영양제와 이 약을 함께 먹어도 되는지 알려 주세요.",
+                  "함께 먹을 때 시간을 나눠서 먹어야 하는지 알려 주세요."]),
 }
 VISIT_QUESTIONS = {
     "SIT-STOMACH": ["약을 먹고 속이 불편한데, 먹는 시간이나 방법을 바꿔야 하는지 알려 주세요.",
@@ -85,6 +97,7 @@ HEADLINES = {  # 근거 문장이 있을 때만 쓰는 고정 안내(약사 확�
     "GEN-DROWSY": "졸리거나 어지러우면 운전·기계 조작은 쉬세요. 계속되면 약사에게 물어보세요.",
     "GEN-SIDEEFF": "숨쉬기 힘들거나 얼굴이 붓는 등 심하면 바로 119에 전화하세요. 그 밖에 이상하면 약사에게 알리세요.",
     "GEN-PREG": "임신·수유 중이면 먹기 전에 의사·약사에게 꼭 알려 주세요.",
+    "GEN-EFFICACY": "허가 문서에 적힌 이 약의 효능·효과예요. 안심이님에게 이 약이 왜 처방이 되었는지는 처방한 의사와 조제한 약사에게 물어보셔야 해요.",
     "GEN-HOWTO": "먹는 시간과 횟수는 처방전과 복약 시간표를 따르세요. 아래는 허가 문서의 용법 원문이에요.",
     "FREE": "질문과 가까운 허가 문서의 문장을 찾았어요. 내 상황에 맞는지는 약사에게 확인하세요.",
 }
@@ -147,9 +160,27 @@ def answer_preset(code: str, items: list[dict]) -> dict:
         text, rule, follow = REFUSALS[code]
         visit = ["이 약을 처방한 이유와 어떤 증상에 쓰는 약인지 알려 주세요."] if code == "BND-WHY" else None
         return _result("REFUSED", text, "BOUNDARY", follow=follow, visit=visit, refusal=rule)
+    if code in SUPPLEMENT_ANSWERS:
+        text, visit = SUPPLEMENT_ANSWERS[code]
+        return _result("ANSWERED", text, visit=visit)
     if code in VISIT_QUESTIONS:
         return _result("ANSWERED", "병원·약국에서 물어볼 질문을 정리했어요. 답은 의사·약사에게 들으세요.",
                        visit=VISIT_QUESTIONS[code])
+    if code == "GEN-EFFICACY":
+        cites, lines = [], []
+        found = 0
+        for it in items:
+            paras = [p for p in (it.get("ee") or []) if p and len(p) <= EFFICACY_MAX_LEN and not MARKUP_RE.search(p)
+                     and len(HANGUL_RE.findall(p)) >= 4][:EFFICACY_MAX_ITEMS]  # 조각("* 180 mg")은 뺀다. 일부만 보여 주면 효능이 빠진 것처럼 읽힌다
+            if paras:
+                found += 1
+                refs = " ".join(f"[{_cite(cites, it['item_name'], p)}]" for p in paras)
+                lines.append(f"{it['item_name']}: " + " ".join(paras) + " " + refs)
+            else:
+                lines.append(f"{it['item_name']}: 허가 문서에서 효능·효과 문구를 찾지 못했어요. 약사에게 확인하세요.")
+        if not found:
+            return _result("NO_EVIDENCE", NO_EVIDENCE, follow=["GEN-HOWTO"], headline="이 질문은 허가 문서에서 확인할 수 없어요. 약사에게 물어보세요.")
+        return _result("ANSWERED", "\n".join(lines), cites=cites, follow=["GEN-HOWTO", "GEN-SIDEEFF"], headline=HEADLINES["GEN-EFFICACY"])
     if code in ("GEN-HOWTO", "GEN-ALCOHOL"):
         return answer_decision(code, items)
     if code == "GEN-HOWTO":

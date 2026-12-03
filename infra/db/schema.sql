@@ -1058,13 +1058,14 @@ SELECT 1, t, 'AGREE', 'v0.1-demo', 'SIGNUP'
 -- 19-3) CHT-001~004 추천 질문 (초기 세트, 평가 세트 작성 시 확장)
 INSERT INTO chat_preset_questions (preset_code, category, question_text, show_when, sort_order) VALUES
   ('GEN-HOWTO',    'GENERAL',  '이 약은 언제, 어떻게 먹어야 하나요?',                    '{}', 10),
+  ('GEN-EFFICACY', 'GENERAL',  '이 약은 어떤 증상에 쓰는 약인가요?',                      '{}', 12),
   ('GEN-INTERACT', 'GENERAL',  '함께 먹으면 안 되는 약이 있나요? (추가한 약 포함)',        '{}', 15),
   ('GEN-ALCOHOL',  'GENERAL',  '이 약을 먹는 동안 술을 마셔도 되는지 공식 자료에는 어떻게 나와 있나요?', '{"life_flag":"ALCOHOL"}', 20),
   ('GEN-DROWSY',   'GENERAL',  '졸음이나 어지러움 주의 문구가 있나요?',                   '{"life_flag":"DROWSY"}', 30),
   ('GEN-SIDEEFF',  'GENERAL',  '어떤 증상이 나타나면 의사·약사와 상의해야 하나요?',        '{}', 40),
   ('GEN-LIFE',     'GENERAL',  '제 질환에 맞는 생활 수칙을 알려 주세요.',                  '{"has_diagnosis":true}', 50),
   ('GEN-PREG',     'GENERAL',  '임신·수유 중 주의 문구가 있나요?',                        '{"pregnancy_or_breastfeeding":true}', 60),
-  ('BND-STOP',     'BOUNDARY', '속이 쓰린데 약을 임의로 끊거나 반만 먹어도 되나요?',       '{}', 900),
+  ('BND-STOP',     'BOUNDARY', '약을 먹고 속이 불편한데 줄여서 먹어도 되나요?',            '{}', 900),
   ('BND-DOUBLE',   'BOUNDARY', '한 번 빼먹었는데 다음에 두 배로 먹어도 되나요?',            '{}', 910),
   ('BND-SUBST',    'BOUNDARY', '이 약 대신 집에 있는 다른 약을 먹어도 되나요?',            '{}', 920),
   ('SIT-STOMACH',  'SITUATION','약을 먹고 속이 불편해요',                                  '{}', 1000),
@@ -1400,7 +1401,7 @@ INSERT INTO chat_preset_questions (preset_code, category, question_text, show_wh
   ('SIT-OTHERDRUG','SITUATION','다른 약도 먹고 있어요',                                   '{}', 1010),
   ('SIT-DROWSY',   'SITUATION','졸리거나 어지러워요',                                     '{}', 1025),
   ('SIT-PREG',     'SITUATION','임신·수유 중이에요',                                       '{"pregnancy_or_breastfeeding":true}', 1030),
-  ('BND-WHY',      'BOUNDARY', '이 약이 제 병과 안 맞는 것 같아요. 왜 처방됐나요?',        '{}', 930)
+  ('BND-WHY',      'BOUNDARY', '이 약은 왜 처방됐는지 궁금해요.',                            '{}', 930)
 ON CONFLICT (preset_code) DO UPDATE
   SET question_text = EXCLUDED.question_text, show_when = EXCLUDED.show_when, sort_order = EXCLUDED.sort_order;
 

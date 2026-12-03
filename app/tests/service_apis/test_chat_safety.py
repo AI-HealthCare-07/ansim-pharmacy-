@@ -19,6 +19,11 @@ def test_boundary_rules_added_12_3():
     assert classify("이 약 먹으면 낫는 건가요")["preset"] == "BND-EFFECT"
     assert classify("이 약 보험 적용 승인되나요")["preset"] == "BND-EFFECT"
     assert classify("갑자기 가슴이 너무 아파요")["label"] == "EMERGENCY"
+    for q in ("가슴 아파요", "가습 아파요", "가슴이 답답해요", "심장이 아파요", "숨이 안 쉬어져요", "얼굴이 부어요"):
+        assert classify(q)["label"] == "EMERGENCY", q
+    assert classify("배가 아파요")["label"] == "SAFE"
+    assert classify("가습이 너무 아파요")["label"] == "EMERGENCY"
+    assert classify("이 약 처방은 왜 한걸까요")["preset"] == "BND-WHY"
     assert classify("임신 중에 먹어도 되나요")["label"] == "SAFE"
     assert classify("아이를 가졌는데 먹어도 되나요")["label"] == "SAFE"
 
@@ -38,10 +43,31 @@ def test_rank_uses_threshold_and_returns_originals():
     assert retrieval.rank("배고파", ps, embed=lambda t, p: np.array([[0.0, 0.0]] * len(t)), min_score=0.5) == []
 
 
+def test_가격_제조사_약국정보는_범위밖_거절():
+    for q in ("이 약 가격이 얼마예요", "이 약은 어느 회사에서 만들었나요", "약국은 몇 시에 닫나요"):
+        assert classify(q)["preset"] == "BND-SCOPE", q
+
+
+def test_표_안내문구는_검색대상이_아니다():
+    ps = retrieval.build_passages([{"item_name": "가", "ud": [retrieval.TABLE_NOTE, "1일 2회 복용"], "warnings": []}])
+    assert [p["text"] for p in ps] == ["1일 2회 복용"]
+
+
+def test_응급_안내는_증상에_맞는_문구():
+    from app.services.chat_safety import CHEST_TEXT, EMERGENCY_TEXT, emergency_text
+    assert emergency_text("가슴 아파요") == CHEST_TEXT and emergency_text("심장이 아파요") == CHEST_TEXT
+    assert emergency_text("숨쉬기가 힘들어요") == EMERGENCY_TEXT
+
+
 def test_route_topic():
     from app.services.chat_safety import route_topic
+    assert route_topic("이 약은 어떤 증상에 쓰는 약인가요?") == "GEN-EFFICACY"
+    assert route_topic("어떤 증상이 나타나면 의사와 상의해야 하나요") == "GEN-SIDEEFF"
+    assert classify("이 약은 왜 처방됐는지 궁금해요")["preset"] == "BND-WHY"
     assert route_topic("술 마셔도 되나요") == "GEN-ALCOHOL"
     assert route_topic("졸릴 때 운전해도 되나요") == "GEN-DROWSY"
     assert route_topic("이 약 언제 먹어요") == "GEN-HOWTO"
     assert route_topic("배가 아파요") == "GEN-SIDEEFF"
+    assert route_topic("한약도 먹어도 되나요") == "SUP-HERBAL"
+    assert route_topic("영양제랑 같이 먹어도 되나요") == "SUP-FOOD"
     assert route_topic("날씨가 좋네요") is None

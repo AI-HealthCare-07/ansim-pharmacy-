@@ -15,7 +15,7 @@ from app.apis.v1.document_routers import DEMO_USER_ID
 from app.services import easy_words, retrieval
 AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
 from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_pairs, answer_preset, build_summary, select_presets
-from app.services.chat_safety import EMERGENCY_TEXT, MAX_LEN, PII_REFUSAL, classify, route_topic
+from app.services.chat_safety import MAX_LEN, PII_REFUSAL, classify, emergency_text, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
 from app.services.approval import approval_cats
 from app.services.guide_builder import DISCLAIMER, is_anticancer, permit_paragraphs
@@ -31,7 +31,7 @@ SQL_WARN = """
 SELECT warning_type, sentence, life_flags, is_emergency
   FROM drug_warnings WHERE item_seq = $1::item_seq_t ORDER BY article_seq, sentence_seq
 """
-SQL_UD = "SELECT ud_doc_data AS ud FROM medicine_permit_detail WHERE item_seq = $1"
+SQL_UD = "SELECT ud_doc_data AS ud, ee_doc_data AS ee FROM medicine_permit_detail WHERE item_seq = $1"
 SQL_PAIRS = "SELECT * FROM fn_dur_pairs_for_items($1::text[])"
 
 
@@ -79,7 +79,7 @@ SEQ_RE = re.compile(r"^\d{6,12}$")
 async def _item_dict(conn, item_seq: str, item_name: str, timing_text, added: bool = False) -> dict:
     ud = await conn.execute_query_dict(SQL_UD, [item_seq])
     easy = await conn.execute_query_dict(
-        "SELECT use_method_qesitm FROM medicines WHERE item_seq = $1::item_seq_t", [item_seq])
+        "SELECT use_method_qesitm, efcy_qesitm FROM medicines WHERE item_seq = $1::item_seq_t", [item_seq])
     cls = await conn.execute_query_dict("SELECT class_no, class_name FROM medicines WHERE item_seq = $1::item_seq_t", [item_seq])
     try:
         fl = await conn.execute_query_dict("SELECT rare_drug_yn, atc_code FROM medicine_permit_flags WHERE item_seq = $1", [item_seq])
@@ -92,6 +92,7 @@ async def _item_dict(conn, item_seq: str, item_name: str, timing_text, added: bo
             "approval": await approval_cats(conn, item_name),
             "easy_use": (easy[0]["use_method_qesitm"] or "").strip() if easy else "",
             "ud": permit_paragraphs(ud[0]["ud"]) if ud else [],
+            "ee": (permit_paragraphs(ud[0]["ee"], True) if ud else []) or ([(easy[0]["efcy_qesitm"] or "").strip()] if easy and (easy[0]["efcy_qesitm"] or "").strip() else []),
             "warnings": await conn.execute_query_dict(SQL_WARN, [item_seq])}
 
 
@@ -144,12 +145,15 @@ async def create_session(body: SessionIn):
 
 @chat_router.post("/sessions/{session_id}/messages")
 async def post_message(session_id: uuid.UUID, body: MessageIn):
+    import time
+    _t0 = time.perf_counter()
     conn = connections.get("default")
     ses = await conn.execute_query_dict(
         "SELECT document_id FROM chat_sessions WHERE session_id = $1 AND user_id = $2", [session_id, DEMO_USER_ID])
     if not ses:
         return _err("NOT_FOUND", "대화방을 찾을 수 없어요.")
     items = await _load_items(conn, ses[0]["document_id"], body.extra_item_seqs)
+    _t1 = time.perf_counter()
     mode, preset, counts = "PRESET", body.preset_code, {}
     if preset:
         pq = await conn.execute_query_dict(
@@ -171,7 +175,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
             return _err("PII_FOUND", PII_REFUSAL, 422)
         sf = classify(question)
         if sf["label"] == "EMERGENCY":
-            ans = answer_emergency(EMERGENCY_TEXT)
+            ans = answer_emergency(emergency_text(question))
         elif sf["label"] == "BOUNDARY":
             ans = answer_preset(sf["preset"], items)
             ans["safety_rule_hit"] = sf["rule"]
@@ -179,6 +183,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
             ans = await _answer(conn, route_topic(question), items)
         else:
             ans = answer_free(await asyncio.to_thread(retrieval.rank, question, retrieval.build_passages(items)))
+    _t2 = time.perf_counter()
     import logging
     logging.getLogger("uvicorn.error").warning("쉬운 말 단계: preset=%s status=%s cites=%s", preset, ans["answer_status"], len(ans["citations"]))
     if ans["answer_status"] == "ANSWERED" and ans["citations"] and ans["headline"] \
@@ -192,6 +197,7 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
         if easy:
             ans["headline"] = ans["headline"].split("\n")[0] + "\n" + "\n".join(easy)
             ans["ai_generated"] = True
+    _t3 = time.perf_counter()
     u = await conn.execute_query_dict(
         "INSERT INTO chat_messages (session_id, role, input_mode, preset_code, content, pii_mask_counts) "
         "VALUES ($1, 'USER', $2, $3, $4, $5::jsonb) RETURNING message_id",
@@ -215,5 +221,8 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
         await conn.execute_query(
             "UPDATE chat_sessions SET summary = $2, summarized_upto_msg_id = $3 WHERE session_id = $1", [session_id, summary, mid])
     _, skipped_note = await _skipped_note(conn, ses[0]["document_id"])
+    logging.getLogger("uvicorn.error").warning(
+        "시간: 상담 약 정보 %.2f초 / 답 만들기 %.2f초 / 쉬운 말(AI) %.2f초 / 저장 %.2f초 / 합계 %.2f초 (약 %d개)",
+        _t1 - _t0, _t2 - _t1, _t3 - _t2, time.perf_counter() - _t3, time.perf_counter() - _t0, len(items))
     return {"user_message_id": u[0]["message_id"], "question_text": question, "summary": summary,
             "assistant": {"message_id": mid, "skipped_note": skipped_note, **ans}}

@@ -74,3 +74,25 @@ async def warm_ocr_engine():
             pass
 
     asyncio.create_task(_warm())
+
+@app.on_event("startup")
+async def warm_drug_search():
+    """약 이름 검색(직접 추가 칸)의 첫 입력이 느리지 않게, 서버가 켜질 때 DB 검색을 한 번 미리 돌려 둔다(실패해도 서버는 계속 켜진다)."""
+    import asyncio
+
+    async def _warm():
+        try:
+            from tortoise import connections
+
+            from app.services.matching import SQL_NAME, SQL_NAME_INGR
+
+            await asyncio.sleep(1)  # DB 연결이 준비된 뒤
+            conn = connections.get("default")
+            for q in ("타이레놀", "아세트아미노펜"):
+                await conn.execute_query_dict(SQL_NAME, [q])
+            await conn.execute_query_dict(SQL_NAME_INGR, ["아세트아미노펜"])
+            await conn.execute_query_dict(SQL_NAME_INGR, ["한약재"])  # 못 찾는 경우의 느린 경로도 데워 둔다
+        except Exception:  # noqa: BLE001
+            pass
+
+    asyncio.create_task(_warm())

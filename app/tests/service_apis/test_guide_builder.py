@@ -141,3 +141,47 @@ def test_병용_금기_쌍_방향만_다른_중복은_한_번만():
              {"item_seq_a": "2", "item_seq_b": "1", "prohbt_content": "위장관계 이상반응"}]
     g = assemble_guide(items, pairs)
     assert len(g["pairs"]) == 1
+
+
+def test_emergency_card_sentence_rules():
+    """응급 카드 허용 규칙. 오탐(경과관찰 후 중지)은 올리지 않고, 즉시 조치·119급 증상만 올린다."""
+    from app.services.guide_builder import is_emergency_card_sentence as f
+    # 올려야 하는 것
+    assert f("과민증상(얼굴부기, 호흡곤란, 땀이 남, 저혈압, 쇽)")
+    assert f("발진이 나타나면 투여를 즉시 중지하고 의사와 상의할 것")
+    assert f("숨쉬기 힘들면 즉시 투여를 중지하고 의사와 상의한다.")
+    # 올리면 안 되는 것(2026-12-03 일양쌍화탕액 사례 등)
+    assert not f("근병증이 나타날 수 있으므로, 관찰을 충분히 하고 무력감, 사지경련, 마비 등의 이상이 확인되는 경우 복용을 중지할 것.")
+    assert not f("이상이 있으면 복용을 중지하고 의사와 상의할 것")
+    assert not f("정기적으로 간기능 검사를 하고 이상시 투여를 중단한다")
+    assert not f("숨겨진 위험이 있을 수 있다")
+
+
+def test_emergency_card_sentence_rules_from_db_audit():
+    """2026-12-03 DB 점검(check_emergency_cards.py)에서 찾은 오탐/낱말 조각 사례."""
+    from app.services.guide_builder import is_emergency_card_sentence as f
+    assert not f("⦁호흡곤란")
+    assert not f("알려지지 않는 빈도 : 아나필락시스 쇽을 포함한 과민증, 아나필락시스 반응이 마취 중에 보고된 적이 있다.")
+    assert not f("6) 면역계, 피부 및 피하(피부밑)조직 : 광과민증, 드물게 과민증 및 과민성 쇼크, 때때로 부기, 가려움이 나타날 수 있다")
+    assert not f("2) 장기 투여 시 감작현상이 나타날 수 있으므로 주의하여 사용하고, 만약 감작증상이 나타날 경우에는 즉시 투여를 중지하고 적절한 처치를 한다.")
+    assert not f("진전(떨림), 경련 등의 중독한 증상이 나타날 수 있으므로 충분히 관찰하고 이러한 증상이 나타나면 즉시 사용을 중지하고 적절한 처치를 한다")
+    assert f("1) 이 약 복용중 새로운 피부/점막 손상이 나타나면 즉시 복용을 중지하고 전문가의 상담을 받으십시오.")
+    assert f("쇽(아나필락시) : 복용후 바로 두드러기, 부종(부기), 가슴답답함 등과 함께 숨쉬기 곤란함 등이 나타날 수 있다.")
+
+
+def test_emergency_card_sentence_rules_second_audit():
+    """2026-12-03 2차 점검에서 찾은 사례: 과량 처치·계통 나열·앞뒤가 잘린 조각·목록 없이 '다음과 같은'."""
+    from app.services.guide_builder import is_emergency_card_sentence as f
+    assert not f("1) 장기간에 걸쳐 국소용 의약품을 사용하면 감작현상이 발생할 수 있으므로 이 경우 치료를 즉시 중단하고 필요하면 적절한 치료를 수행해야 한다.")
+    assert not f("만일 구토가 성공적이지 못하거나 금기 사항일 경우는 위세척을 실시하여야 한다. 응급처치 이후 환자는 지속적으로 관찰되어야 한다.")
+    assert not f("(10) 기타 : 식욕변화, 언어장애, 드물게 아나필락시스(과민성)/아나필락시모양 반응(두드러기)")
+    assert not f("창백하고, 손발이 차고, 식은땀, 숨쉬기 곤란함 등이 나타날 수 있다.")
+    assert not f("나타나는 경우에는 즉시 투여를 중지하고, 의사 또는 약사와 상의한다. 또한, 드물게")
+    assert not f("1) 사용 후 다음과 같은 증상이 나타난 경우에는 즉시 사용을 중지한다.")
+    assert f("2) 심장 또는 신부전증이 나타날 경우 즉시 의사와 상의할 것.")
+
+
+def test_같은_약이_또_올라오면_중복_처방으로_표시():
+    g = assemble_guide([_item("1", "가정500밀리그램")], [], dups=[{"kind": "SAMEDRUG", "seqs": ["1"], "label": None}])
+    assert g["dup_groups"] and g["dup_groups"][0]["drugs"] == ["가정500밀리그램"]
+    assert any(a.get("level") == "DUP" and "중복 처방" in a["question"] for a in g["ask_professional"])

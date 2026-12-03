@@ -87,7 +87,7 @@ async def _load_item(conn, item_seq: str, drug_name: str | None, item_id=None, a
 async def _extra_seqs(conn, seqs: list[str], have: set[str]) -> list[str]:
     """직접 추가한 약의 번호만 걸러 쓴다(숫자 형식·중복 제거, 처방 약과 겹치면 뺀다)."""
     out = []
-    for q in seqs[:8]:
+    for q in seqs[:20]:
         if SEQ_RE.match(q or "") and q not in have and q not in out:
             out.append(q)
     return out
@@ -124,7 +124,9 @@ async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seq
             skipped.append({"drug_name": r["drug_name"], "reason": "공식 자료에서 이 약을 찾지 못했어요"})
             continue
         items.append(it)
-    for q in await _extra_seqs(conn, extra_seqs, {i["item_seq"] for i in items}):
+    main_seqs = {i["item_seq"] for i in items}
+    same_rx = sorted({q for q in extra_seqs[:20] if SEQ_RE.match(q or "") and (q in main_seqs or extra_seqs.count(q) > 1)})  # 같은 약이 또 올라옴 = 중복 처방
+    for q in await _extra_seqs(conn, extra_seqs, main_seqs):
         it = await _load_item(conn, q, None, None, added=True)
         if it is not None:
             items.append(it)
@@ -132,7 +134,7 @@ async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seq
     seqs = [i["item_seq"] for i in items]
     if len(seqs) >= 2:
         pairs = await conn.execute_query_dict(SQL_PAIRS, [seqs])
-    return {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None, await load_dups(conn, seqs))}
+    return {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None, (await load_dups(conn, seqs)) + [{"kind": "SAMEDRUG", "seqs": [q], "label": None} for q in same_rx])}
 
 
 @guide_router.get("/{document_id}/guide")
@@ -234,7 +236,7 @@ class ScheduleBody(BaseModel):
 @guide_router.post("/{document_id}/schedule")
 async def post_schedule(document_id: uuid.UUID, body: ScheduleBody):
     """합친 서류의 약 중 처방전·약봉투의 약은 그 서류의 복용 시간으로 시간표에 넣는다(진료기록의 과거 약은 넣지 않는다)."""
-    return await _build_schedule(document_id, body.extra[:5], body.added_seqs[:8])
+    return await _build_schedule(document_id, body.extra[:8], body.added_seqs[:20])
 
 
 async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs: list[str]):
@@ -245,6 +247,7 @@ async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = list(await conn.execute_query_dict(SQL_SCHEDULE_ITEMS, [document_id]))
     merge_notes = []
+    same_seqs: set[str] = set()
     have = {r["item_seq"] for r in rows if r["item_seq"]}
     for e in extra:
         try:
@@ -259,6 +262,7 @@ async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs:
         if meta[0]["doc_type"] == "MEDICAL_RECORD_PDF":
             merge_notes.append("진료기록에서 합친 약은 과거 처방일 수 있어서 복약 시간표에는 넣지 않았어요.")
             continue
+        same_seqs |= pick & have  # 이미 있는 약이 또 올라옴 = 중복 처방
         got = set()
         for r in await conn.execute_query_dict(SQL_SCHEDULE_ITEMS, [did]):
             if r["item_seq"] in pick and r["item_seq"] not in have:
@@ -280,7 +284,10 @@ async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs:
     table = build_table(rows, vd[0]["visit_date"] if vd else None, pair_rows, usage)
     added = []  # 직접 추가한 약: 처방 복용법이 없으므로 칸에 넣지 않고, 허가 문서 용법 원문과 함께 따로 보여 준다
     for q in added_seqs:
-        if not SEQ_RE.match(str(q)) or q in have:
+        if not SEQ_RE.match(str(q)):
+            continue
+        if q in have:
+            same_seqs.add(q)
             continue
         m = await conn.execute_query_dict("SELECT item_name FROM medicines WHERE item_seq = $1::item_seq_t", [q])
         if not m:
@@ -291,13 +298,30 @@ async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs:
     all_seqs = sorted({r["item_seq"] for r in rows if r["item_seq"] and r.get("include_in_analysis") is not False} | {a["item_seq"] for a in added})
     names = {r["item_seq"]: r.get("item_name") or r["drug_name"] for r in rows if r["item_seq"]}
     names.update({a["item_seq"]: a["item_name"] for a in added})
+    risk_ban, risk_dup = set(), set()  # 시간표 칸의 약 이름에 표시하려고 이름만 모은다
     dup_notes = []
     for g in await load_dups(conn, all_seqs):
         grp = " + ".join(PAREN.sub("", names.get(q, q)).strip() for q in g["seqs"])
+        risk_dup.update(PAREN.sub("", names.get(q, q)).strip() for q in g["seqs"])
         dup_notes.append(f"{grp}: " + ((f"같은 성분({g['label']})이 들어 있는 약으로 올라 있어요(식약처 허가정보)." if g.get("label") else "같은 주성분이 들어 있는 약으로 올라 있어요(건강보험심사평가원 약가 정보).") if g["kind"] == "INGREDIENT"
                          else f"같은 효능군({g['label']})으로 올라 있어요(식약처 DUR 효능군 중복 정보)."))
+    ban_notes, seen_ban = [], set()  # 함께 복용 금기: 같은 칸이 아니어도, 직접 추가한 약이어도 모두 보여 준다(안내서·상담과 같게)
+    if len(all_seqs) >= 2:
+        for pr in await conn.execute_query_dict(SQL_PAIRS, [all_seqs]):
+            key = frozenset((pr["item_seq_a"], pr["item_seq_b"]))
+            if key in seen_ban:
+                continue
+            seen_ban.add(key)
+            risk_ban.update(PAREN.sub("", names.get(q, q)).strip() for q in (pr["item_seq_a"], pr["item_seq_b"]))
+            ban_notes.append({"drugs": [PAREN.sub("", names.get(q, q)).strip() for q in (pr["item_seq_a"], pr["item_seq_b"])],
+                              "text": (pr.get("prohbt_content") or "").strip() or "식약처 금기·주의 정보에 함께 복용 금기로 올라 있어요."})
+    for q in sorted(same_seqs):  # 같은 약이 서로 다른 서류(또는 직접 추가)에 또 올라 있음
+        nm = PAREN.sub("", names.get(q, q)).strip()
+        risk_dup.add(nm)
+        dup_notes.append(f"{nm}: 같은 약이 서로 다른 서류(또는 직접 추가)에 또 올라 있어요. 중복 처방일 수 있어요(올려 주신 서류).")
     return {"document_id": str(document_id), **build_schedule(rows), "table": table, "merge_notes": sorted(set(merge_notes)),
-            "added_items": added, "dup_notes": dup_notes}
+            "added_items": added, "dup_notes": dup_notes, "ban_notes": ban_notes,
+            "risk_names": {"ban": sorted(risk_ban), "dup": sorted(risk_dup - risk_ban)}}
 
 
 EASY_TYPES = ("ADVERSE", "CAUTION", "CONTRAINDICATION", "DAILY_LIFE")

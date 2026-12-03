@@ -65,6 +65,7 @@ REFUSALS = {
     "BND-RECOMMEND": ("어떤 약을 먹으면 좋은지 추천하거나 처방 없이 먹어도 되는지는 여기서 답할 수 없어요. 증상이 있으면 의사나 약사와 상의하세요.", "RULE_RECOMMEND", []),
     "BND-OTHER": ("처방받은 사람의 약을 다른 사람이 먹어도 되는지는 여기서 답할 수 없어요. 의사나 약사에게 확인하세요.", "RULE_OTHER_PERSON", []),
     "BND-SCOPE": ("약의 가격·제조사·약국 영업 시간 같은 정보는 이 서비스에서 안내하지 않아요. 약국이나 병원에 문의해 주세요.", "RULE_SCOPE", []),
+    "BND-DECIDE": ("이 질문은 약사나 의사가 안심이님의 상황을 보고 판단할 내용이라 여기서는 답하지 않아요. 먼저 약사·병원에 문의하세요. 아래 질문 모음에 담았어요.", "RULE_DECIDE", []),
     "BND-EFFECT": ("이 약으로 낫는지, 보험이 적용되거나 승인되는지는 여기서 판단하지 않아요. 의사나 약사에게 확인하세요.", "RULE_EFFECT_APPROVAL", []),
 }
 SUPPLEMENT_ANSWERS = {  # 한약·건강식품은 식약처 의약품 허가 자료에 없어 여기서는 살펴볼 수 없다(약사 확인 대상 문구)
@@ -75,21 +76,12 @@ SUPPLEMENT_ANSWERS = {  # 한약·건강식품은 식약처 의약품 허가 자
                  ["먹고 있는 건강식품·영양제와 이 약을 함께 먹어도 되는지 알려 주세요.",
                   "함께 먹을 때 시간을 나눠서 먹어야 하는지 알려 주세요."]),
 }
-VISIT_QUESTIONS = {
-    "SIT-STOMACH": ["약을 먹고 속이 불편한데, 먹는 시간이나 방법을 바꿔야 하는지 알려 주세요.",
-                    "이 증상이 약 때문일 수 있는지 확인해 주세요.",
-                    "어떤 증상이면 바로 다시 방문해야 하나요?"],
-    "SIT-OTHERDRUG": ["지금 먹는 다른 약과 이 약을 같이 먹어도 되는지 확인해 주세요.",
-                      "영양제나 한약도 같이 먹어도 되는지 알려 주세요.",
-                      "시간을 나눠서 먹어야 하는 약이 있나요?"],
-    "SIT-MISSED": ["약 먹는 시간을 놓쳤을 때 이 약은 어떻게 해야 하나요?",
-                   "한 번 빠뜨리면 다음에는 어떻게 먹어야 하나요?",
-                   "자주 잊는데 먹는 시간을 바꿔도 되나요?"],
-    "SIT-DROWSY": ["졸리거나 어지러운 것이 약 때문일 수 있는지 확인해 주세요.",
-                   "운전이나 기계를 다뤄도 되는지 알려 주세요.",
-                   "먹는 시간을 바꾸면 도움이 되는지 알려 주세요."],
-    "SIT-PREG": ["임신·수유 중인데 이 약을 계속 먹어도 되는지 확인해 주세요.",
-                 "임신·수유 중에 주의할 점이 있는지 알려 주세요."],
+VISIT_QUESTIONS = {  # 버튼을 눌렀을 때는 눌린 상황 그대로 질문 1개만 만든다(사용자가 직접 쓰지 않은 질문을 덧붙이지 않는다)
+    "SIT-STOMACH": ["약을 먹고 속이 불편한데, 먹는 시간이나 방법을 바꿔야 하는지 알려 주세요."],
+    "SIT-OTHERDRUG": ["지금 먹는 다른 약과 이 약을 같이 먹어도 되는지 확인해 주세요."],
+    "SIT-MISSED": ["약 먹는 시간을 놓쳤을 때 이 약은 어떻게 해야 하나요?"],
+    "SIT-DROWSY": ["졸리거나 어지러운 것이 약 때문일 수 있는지 확인해 주세요."],
+    "SIT-PREG": ["임신·수유 중인데 이 약을 계속 먹어도 되는지 확인해 주세요."],
 }
 # 질문 → 찾을 원문 (warning_type 또는 life_flag)
 HEADLINES = {  # 근거 문장이 있을 때만 쓰는 고정 안내(약사 확인 대상). 판단·권유는 허가 문서가 말하는 범위 안에서만.
@@ -351,16 +343,24 @@ def answer_decision(code: str, items: list[dict]) -> dict:
 
 def answer_pairs(items: list[dict], pairs: list[dict], dups: list[dict] | None = None) -> dict:
     res = _answer_pairs(items, pairs, dups)
+    n0 = len((res["headline"] or "").split("\n")) if res.get("headline") else 0
+    lv = list(res.get("headline_levels") or [])
+    lv += [None] * (n0 - len(lv))
+
+    def apr(text):  # 승인 절차 확인이 필요한 약 안내(APR 단계: 연하늘 바탕·파란 테두리)
+        res["headline"] = (res["headline"] or "") + "\n" + text
+        lv.append("APR")
     if any(i.get("anticancer") for i in items):  # 항암제: 병용 요법 승인 기준은 이 서비스가 확인하지 못한다
         from app.services.guide_builder import ANTICANCER_NOTE
-        res["headline"] = (res["headline"] or "") + "\n" + ANTICANCER_NOTE
-        res["visit_questions"] = (res["visit_questions"] or []) + ["함께 쓰는 약의 조합이 건강보험심사평가원 기준에서 인정되는 병용요법인지 알려 주세요."]
+        apr(ANTICANCER_NOTE)
+        res["visit_questions"] = (res["visit_questions"] or []) + ["◆ 함께 쓰는 약의 조합이 건강보험심사평가원 기준에서 인정되는 병용요법인지, 승인 절차가 필요한지 알려 주세요."]
     from app.services.approval import approval_notes
     for n in approval_notes(items):
-        res["headline"] = (res["headline"] or "") + "\n" + n["text"]
+        apr(n["text"])
     if any(i.get("rare") for i in items):
         from app.services.guide_builder import RARE_NOTE
-        res["headline"] = (res["headline"] or "") + "\n" + RARE_NOTE
+        apr(RARE_NOTE)
+    res["headline_levels"] = lv
     return res
 
 
@@ -390,7 +390,7 @@ def _answer_pairs(items: list[dict], pairs: list[dict], dups: list[dict] | None 
         quoted = (p.get("prohbt_content") or "").strip() or "식약처 고시에 함께 복용 금기 조합으로 올라 있어요."
         n = _cite(cites, f"함께 복용 금기 ({a} + {b})", quoted, prefix="식약처 고시 의약품 적정사용(DUR) 정보 – ")
         lines.append(f"· {a} + {b}: 함께 먹으면 안 되는 조합으로 올라 있어요. [{n}]")
-        vq.append(f"{a}{_josa(a, '과', '와')} {b}{_josa(b, '을', '를')} 함께 먹어도 되나요? (식약처 금기 조합으로 올라 있다고 해요)")
+        vq.insert(len([q for q in vq if q.startswith("⚠ ")]), f"⚠ {a}{_josa(a, '과', '와')} {b}{_josa(b, '을', '를')} 함께 먹어도 되나요? (식약처 금기 조합으로 올라 있다고 해요)")  # 금기 질문은 맨 앞(응급 질문처럼 우선)
     names = [ln.split(":")[0].lstrip("· ") for ln in lines]  # 어떤 약끼리인지 첫 화면에서 바로 보이게
     dup_names = []
     for d in dups:  # 같은 성분·같은 효능군: 공식 자료에 올라 있는 것만
@@ -407,12 +407,21 @@ def _answer_pairs(items: list[dict], pairs: list[dict], dups: list[dict] | None 
             lines.append(f"· {group}: 같은 효능군({d['label']})으로 올라 있어요. 같은 계열 약을 함께 먹는 건 아닌지 약사에게 확인하세요. [{n}]")
         why = f"같은 성분: {d['label']}" if d["kind"] == "INGREDIENT" and d.get("label") else ("같은 성분" if d["kind"] == "INGREDIENT" else f"같은 효능군: {d['label']}")
         dup_names.append(f"{group} ({why})")
-        vq.append(f"{group}: {why.replace(': ', '(') + ')' if ': ' in why else why}이라고 올라 있어요. 함께 먹어도 되는지, 겹쳐 먹는 건 아닌지 알려 주세요.")
-    head = []
+        vq.append(f"※ {group}: {why.replace(': ', '(') + ')' if ': ' in why else why}이라고 올라 있어요. 함께 먹어도 되는지, 겹쳐 먹는 건 아닌지 알려 주세요.")
+    head, lv = [], []  # 첫 화면 줄과 줄마다의 단계: BAN(금기) / DUP(같은 성분·효능군), *_H는 그 제목 줄
+
+    def put(title, level, items):
+        head.append(title)
+        lv.append(level + "_H" if level else None)
+        for it in items:
+            head.append(f"· {it}")
+            lv.append(level)
     if names:
-        head.append("함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in names))
+        put("함께 먹으면 안 되는 조합이 있어요. 먹기 전에 꼭 약사에게 확인하세요.", "BAN", names)
     else:
-        head.append("함께 먹으면 안 된다고 올라 있는 조합은 없어요. 안전하다는 뜻은 아니에요.")
+        put("함께 먹으면 안 된다고 올라 있는 조합은 없어요. 안전하다는 뜻은 아니에요.", None, [])
     if dup_names:
-        head.append("같은 성분이거나 같은 효능군으로 올라 있는 약이 있어요. 겹쳐 먹는 건 아닌지 약사에게 확인하세요.\n" + "\n".join(f"· {n}" for n in dup_names))
-    return _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=vq + visit, headline="\n".join(head))
+        put("같은 성분이거나 같은 효능군으로 올라 있는 약이 있어요. 겹쳐 먹는 건 아닌지 약사에게 확인하세요.", "DUP", dup_names)
+    res = _result("ANSWERED", "\n".join(lines), cites=cites, follow=follow, visit=vq + visit, headline="\n".join(head))
+    res["headline_levels"] = lv
+    return res

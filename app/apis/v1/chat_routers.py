@@ -16,7 +16,7 @@ from app.services import easy_words, retrieval
 AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
 from app.services.dup_check import load_dups
 from app.services.chat_builder import SUMMARY_AFTER, answer_emergency, answer_free, answer_pairs, answer_preset, build_summary, select_presets
-from app.services.chat_safety import MAX_LEN, PII_REFUSAL, classify, emergency_text, route_topic
+from app.services.chat_safety import MAX_LEN, PII_REFUSAL, classify, emergency_text, is_decision_question, route_topic
 from app.services.pii_mask import find_residual_pii, mask_lines
 from app.services.approval import approval_cats
 from app.services.guide_builder import DISCLAIMER, is_anticancer, permit_paragraphs
@@ -104,7 +104,7 @@ async def _load_items(conn, document_id, extra_seqs: list[str] | None = None) ->
             continue
         seen.add(r["item_seq"])
         items.append(await _item_dict(conn, r["item_seq"], r["item_name"], r["timing_text"]))
-    for q in (extra_seqs or [])[:8]:  # 직접 추가한 다른 약: 번호 형식만 받아 이름은 DB에서 찾는다
+    for q in (extra_seqs or [])[:20]:  # 직접 추가한 다른 약: 번호 형식만 받아 이름은 DB에서 찾는다
         if not SEQ_RE.match(q or "") or q in seen:
             continue
         m = await conn.execute_query_dict("SELECT item_name FROM medicines WHERE item_seq = $1::item_seq_t", [q])
@@ -180,15 +180,23 @@ async def post_message(session_id: uuid.UUID, body: MessageIn):
         elif sf["label"] == "BOUNDARY":
             ans = answer_preset(sf["preset"], items)
             ans["safety_rule_hit"] = sf["rule"]
+        elif is_decision_question(question) and route_topic(question) in (None, "GEN-DROWSY"):
+            # "졸려도 운전해야 하는데 어떻게 하나요"처럼 행동·가능 여부의 판단을 구하는 질문: 판단하지 않고 약사·의사 문의로 안내한다
+            ans = answer_preset("BND-DECIDE", items)
+            ans["safety_rule_hit"] = "RULE_DECIDE"
         elif route_topic(question):  # 버튼 질문과 같은 뜻이면 같은 원문 답으로 연결
             ans = await _answer(conn, route_topic(question), items)
         else:
             ans = answer_free(await asyncio.to_thread(retrieval.rank, question, retrieval.build_passages(items)))
+        if ans["safety_label"] != "EMERGENCY" and route_topic(question) not in ("GEN-HOWTO", "GEN-EFFICACY"):
+            # 직접 입력한 질문은 (사용법·효능 같은 단순 질문을 뺀) 모두 약사·의사에게 물어볼 질문 모음에 그대로 담는다
+            mine = f"「{question.strip().rstrip('?？.。 ')}」에 대해 알려 주세요."
+            ans["visit_questions"] = (ans.get("visit_questions") or []) + [mine]
     _t2 = time.perf_counter()
     import logging
     logging.getLogger("uvicorn.error").warning("쉬운 말 단계: preset=%s status=%s cites=%s", preset, ans["answer_status"], len(ans["citations"]))
     if ans["answer_status"] == "ANSWERED" and ans["citations"] and ans["headline"] \
-            and (preset or route_topic(question)) in AI_EASY_CODES:
+            and preset in AI_EASY_CODES:  # 버튼 질문만 쉬운 말로 옮긴다. 직접 입력한 질문은 원문 그대로 보여 준다(문장이 어색해지는 것을 막는다)
         # 졸음·증상·임신 답: 원문 문장을 쉬운 말 한 줄씩으로 옮긴다(검사에 걸리면 규칙 안내 그대로)
         by: dict[str, list[str]] = {}
         for c in ans["citations"]:

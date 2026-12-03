@@ -25,7 +25,8 @@ def test_no_evidence_never_invents():
 
 def test_visit_questions_have_no_answers():
     r = answer_preset("SIT-OTHERDRUG", ITEMS)
-    assert len(r["visit_questions"]) >= 2 and r["citations"] == []
+    assert len(r["visit_questions"]) == 1 and r["citations"] == []  # 눌린 상황 그대로 1개만(덧붙이지 않는다)
+    assert len(answer_preset("SIT-MISSED", ITEMS)["visit_questions"]) == 1
 
 
 def test_select_presets_by_flags():
@@ -154,7 +155,9 @@ def test_병용_답변_항암제_안내():
     from app.services.chat_builder import answer_pairs
     items = [{"item_seq": "1", "item_name": "자이티가정", "anticancer": True}, {"item_seq": "2", "item_name": "B정"}]
     r = answer_pairs(items, [])
-    assert "병용해도 된다는 뜻이 아니니" in r["headline"] and r["visit_questions"][-1].startswith("함께 쓰는 약의 조합")
+    assert "병용해도 된다는 뜻이 아니니" in r["headline"] and r["visit_questions"][-1].startswith("◆ 함께 쓰는 약의 조합")
+    lines = r["headline"].split("\n")
+    assert r["headline_levels"][len(lines) - 1] == "APR" and len(r["headline_levels"]) == len(lines)  # 승인 절차 줄은 APR 단계
 
 
 def test_상담_병용_답_방향만_다른_중복은_한_번만():
@@ -236,3 +239,13 @@ def test_성분_이름이_같으면_코드가_달라도_같은_성분_제형표�
                             {"item_seq": "2", "main_item_ingr": "[M262287]아세트아미노펜 과립"},
                             {"item_seq": "3", "main_item_ingr": "[M1]이부프로펜"}])
     assert g == [{"kind": "INGREDIENT", "label": "아세트아미노펜", "source": "MFDS", "seqs": ["1", "2"]}]
+
+
+def test_직접_입력_판단_질문은_약사_문의로_안내():
+    from app.services.chat_builder import answer_preset
+    from app.services.chat_safety import is_decision_question as d, route_topic
+    assert d("졸려도 운전해야 하는데 어떻게 하나요") and route_topic("졸려도 운전해야 하는데 어떻게 하나요") == "GEN-DROWSY"
+    assert d("운전해도 괜찮나요") and d("두통이 있는데 타이레놀 먹어도 돼요")
+    assert not d("이 약은 언제 먹어요") and not d("졸음 주의 문구가 있나요")
+    r = answer_preset("BND-DECIDE", [])
+    assert r["is_refusal"] and "약사·병원에 문의" in r["content"]

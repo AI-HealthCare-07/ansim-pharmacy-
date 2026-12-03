@@ -13,7 +13,23 @@ import re
 
 MARKUP_RE = re.compile(r"</?[a-zA-Z][^>]*>|style\s*=")  # 표가 글자로 섞여 들어온 문단(<tbody> 등)
 TABLE_NOTE = "표로 된 내용은 여기에 옮기지 않았어요. 허가 원문이나 약사에게 확인해 주세요."
-EMERG_CUE_RE = re.compile(r"중지|중단|즉시|바로|응급|119|쇼크|아나필락시|호흡곤란|숨")  # 응급 카드에는 행동을 말하는 문장만
+# 응급 카드 규칙(허용 목록 방식): 아래 둘 중 하나일 때만 올린다. 그 밖의 "중지·상담" 문구는 약별 이상반응에서 보여 준다.
+#  - STRONG: 119급 증상을 직접 말하는 문장(호흡곤란·쇽·아나필락시·의식소실 등)
+#  - ACTION: "즉시/바로" 하라는 행동 문장(즉시 중지하고 의사와 상의 등)
+# "관찰하다가 이상이 있으면 중지" 같은 경과관찰 문장은 MONITOR로 제외한다(2026-12-03 쌍화탕 사례).
+EMERG_STRONG_RE = re.compile(r"119|응급|쇼크|쇽|아나필락시|호흡\s*곤란|숨\s*쉬기|숨이\s*차|의식\s*(소실|저하|을\s*잃)")
+EMERG_ACTION_RE = re.compile(r"(즉시|바로).{0,25}(중지|중단|복용하지|투여하지|진찰|상담|의사|병원)|(중지|중단).{0,12}(즉시|바로)")
+EMERG_MONITOR_RE = re.compile(
+    r"관찰을?\s*(충분히|잘)|충분히\s*관찰|경과를?\s*관찰|정기적으로|주의\s*깊게"      # 경과관찰 후 중지
+    r"|적절한\s*처치|처치를\s*(한|하)"                                            # 의료진용 처치 지시
+    r"|장기(간)?(에\s*걸쳐)?\s*[가-힣 ]{0,10}(투여|사용)"                                        # 장기 사용 시 감작 등(급성 응급 아님)
+    r"|빈도\s*:|기타\s*[:：]|위세척|투석|다음과\s*같은|이와\s*같은|^(등과|창백|하고[,\s]|나타나는\s*경우|또한|만일)|(면역계|신경계|소화기계|호흡기계|혈액계|간담도계|비뇨기계|피부)[^.]{0,12}[,:]")  # 이상반응 계통별 나열
+
+
+def is_emergency_card_sentence(text: str) -> bool:
+    if len(text) < 12:  # "호흡곤란" 같은 낱말 조각은 카드 문장으로 쓰지 않는다
+        return False
+    return bool(EMERG_STRONG_RE.search(text) or EMERG_ACTION_RE.search(text)) and not EMERG_MONITOR_RE.search(text)
 EMERG_MAX_LEN = 200
 EMERG_SKIP_RE = re.compile(r"과량|과다\s*투여|투여했을\s*때|투여\s*중단\s*후|복용\s*중단\s*후")  # 응급 행동이 아닌 문장(과량 처치법, 끊은 뒤 증상)
 NUM_HEAD_RE = re.compile(r"^\s*\d+\)\s*")
@@ -50,8 +66,8 @@ DUR_LABELS = {  # 와이어프레임 DurBadge 라벨. DB(dur_api_items.dur_type)
     "CONCOMITANT": "함께 복용 금기", "PREGNANCY": "임부 금기", "ELDERLY": "고령자 주의", "AGE": "연령 주의",
     "DOSE": "용량 주의", "PERIOD": "먹는 기간 주의", "DUPLICATE": "같은 효능 약 중복", "SPLIT": "나누거나 부수면 안 되는 약",
 }
-ANTICANCER_NOTE = ("항암제는 함께 쓰는 약의 조합(병용 요법)에 건강보험 승인·공고 기준이 따로 있어요. 이 서비스는 그 기준을 확인하지 못해요. "
-                   "'함께 먹으면 안 되는 조합이 없다'는 결과가 병용해도 된다는 뜻이 아니니, 담당 의사·약사에게 꼭 확인하세요.")  # 약사 확인 대상
+ANTICANCER_NOTE = ("항암제는 함께 쓰는 약의 조합(병용 요법)에 건강보험 승인·공고 절차가 따로 있어요. 어떤 병용에 승인이 필요한지 이 서비스는 확인하지 못해요. "
+                   "'함께 먹으면 안 되는 조합이 없다'는 결과가 병용해도 된다는 뜻이 아니니, 담당 의사·약사에게 승인 절차를 먼저 확인하세요.")  # 약사 확인 대상
 
 
 RARE_NOTE = ("희귀의약품으로 지정된 약이에요. 사용·건강보험 적용 기준이 일반 약과 다를 수 있고, 함께 쓰는 약에 따로 확인할 것이 있을 수 있어요. "
@@ -193,9 +209,9 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     seen_em: set[str] = set()
     for it in out_items:
         picked = [sent for w in it["warnings"] for sent in w["sentences"]
-                  if sent["emergency"] and EMERG_CUE_RE.search(sent["text"]) and len(sent["text"]) <= EMERG_MAX_LEN
+                  if sent["emergency"] and is_emergency_card_sentence(sent["text"]) and len(sent["text"]) <= EMERG_MAX_LEN
                   and not EMERG_SKIP_RE.search(sent["text"]) and sent["text"] not in seen_em]
-        picked.sort(key=lambda x: len(x["text"]))
+        picked.sort(key=lambda x: (0 if (EMERG_ACTION_RE.search(x["text"]) or "나타" in x["text"]) else 1, len(x["text"])))  # 행동·증상 문장을 먼저, 그다음 짧은 것
         for sent in picked[:1]:
             seen_em.add(sent["text"])
             emergency.append({"item_name": it["item_name"], "text": NUM_HEAD_RE.sub("", sent["text"]),
@@ -217,9 +233,16 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
     ask = []
     for p in out_pairs:
         ask.append({"question": f"{p['drug_a']}{_josa(p['drug_a'], '과', '와')} {p['drug_b']}{_josa(p['drug_b'], '을', '를')} 함께 먹어도 되나요?",
-                    "reason": "식약처 금기·주의 정보에 함께 먹으면 안 되는 조합으로 올라 있어요."})
+                    "reason": "식약처 금기·주의 정보에 함께 먹으면 안 되는 조합으로 올라 있어요.", "level": "BAN"})
     out_dups = []
     for d in dups or []:  # 같은 성분·같은 효능군: 공식 자료에 올라 있는 것만(dup_check)
+        if d.get("kind") == "SAMEDRUG":  # 같은 약이 서로 다른 서류(또는 직접 추가)에 또 올라 있음 = 중복 처방 확인(하나로 합치지 않는다)
+            n1 = PAREN_RE_G.sub("", name_of.get(d["seqs"][0], "")).strip()
+            if n1:
+                out_dups.append({"drugs": [n1], "text": "같은 약이 서로 다른 서류(또는 직접 추가)에 또 올라 있어요. 중복 처방일 수 있어요.", "source": "올려 주신 서류"})
+                ask.append({"question": f"{n1}{_josa(n1, '이', '가')} 서로 다른 처방에 함께 올라 있어요. 같은 약이 중복 처방된 것인지 알려 주세요.",
+                            "reason": "올려 주신 서류에서 같은 약이 두 번 확인됐어요.", "level": "DUP"})
+            continue
         nm = [PAREN_RE_G.sub("", name_of[q]).strip() for q in d["seqs"] if q in name_of]
         if len(nm) < 2:
             continue
@@ -228,27 +251,28 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
         src = ("식약처 의약품 제품 허가정보" if d.get("source") == "MFDS" else "건강보험심사평가원 약가 정보") if d["kind"] == "INGREDIENT" else "식약처 DUR 효능군 중복 정보"
         out_dups.append({"drugs": nm, "text": f"{why}으로 올라 있어요.", "source": src})
         ask.append({"question": f"{group}: {why}이라고 올라 있어요. 함께 먹어도 되는지, 겹쳐 먹는 건 아닌지 알려 주세요.",
-                    "reason": f"{src}에 올라 있는 항목이에요."})
+                    "reason": f"{src}에 올라 있는 항목이에요.", "level": "DUP"})
     for sk in skipped or []:
         ask.append({"question": f"{sk['drug_name']}은 어떤 약인가요?", "reason": sk["reason"] + "."
                     if not sk["reason"].endswith(("요", ".")) else sk["reason"]})
     anti = [it["item_name"] for it in out_items if it.get("anticancer")]
     if anti:
         ask.insert(0, {"question": f"{', '.join(anti)}과 함께 쓰는 약의 조합이 건강보험심사평가원 기준에서 인정되는 병용요법인지 알려 주세요.",
-                       "reason": "항암제의 병용 요법은 건강보험 승인 기준이 따로 있어서 이 서비스로는 확인할 수 없어요."})
+                       "reason": "항암제의 병용 요법은 건강보험 승인 기준이 따로 있어서 이 서비스로는 확인할 수 없어요.", "level": "APR"})
     rare = [it["item_name"] for it in out_items if it.get("rare")]
     if rare:
         ask.insert(0, {"question": f"{', '.join(rare)}은 희귀의약품이라고 들었어요. 함께 쓰는 약이나 건강보험 적용에서 따로 확인할 것이 있나요?",
-                       "reason": "희귀의약품은 사용·보험 적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요."})
+                       "reason": "희귀의약품은 사용·보험 적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요.", "level": "APR"})
     for n in approval_notes(out_items):
         ask.insert(0, {"question": f"{', '.join(n['drugs'])}: {CATEGORY_LABEL[n['category']]} 관련 승인·적용 기준을 확인해 주세요.",
-                       "reason": "건강보험 승인·적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요."})
+                       "reason": "건강보험 승인·적용 기준이 따로 있을 수 있어서 이 서비스로는 확인할 수 없어요.", "level": "APR"})
     ask.append({"question": "처방받은 이유와 먹는 기간을 알려 주세요.",
                 "reason": "처방 이유·끊기·양 조절은 의사·약사가 판단할 내용이에요."})
     if other_meds != "no":
         ask.append({"question": "지금 먹는 다른 약이나 영양제와 함께 먹어도 되나요?",
                     "reason": ("다른 약이나 영양제를 드시고 있다고 하셨어요. " if other_meds == "yes" else "")
                               + "처방에 없는 약은 여기서 알 수 없고, 영양제는 식약처 자료에 없어 살펴볼 수 없어요."})
+    ask.sort(key=lambda a: {"BAN": 0, "DUP": 1, "APR": 2}.get(a.get("level"), 3))  # 금기 → 중복 → 승인 확인 → 나머지
     return {
         "approval_notes": approval_notes(out_items), "anticancer_note": ANTICANCER_NOTE if anti else None, "rare_note": RARE_NOTE if rare else None,
         "ai_generated": False, "generated_by": "RULE",

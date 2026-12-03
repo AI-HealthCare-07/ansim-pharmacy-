@@ -57,6 +57,14 @@ TOPIC_RULES = [
 ]
 
 
+# 직접 입력이 "어떻게 해야 하나요/해도 되나요/괜찮나요"처럼 행동·가능 여부의 판단을 구하는 말이면 이 서비스는 판단하지 않고 약사·의사 문의로 안내한다.
+DECISION_RE = re.compile(r"(해야|하는\s*게|하는데)\s*.{0,12}(어떻게|어쩌|방법)|어떻게\s*(해|하|할|되|돼)|(어|아|여|해|셔|서)도\s*(되|돼|괜찮|상관|문제)|괜찮(나|을까|아요|은가|습니까)|안\s*되(나|는|지)|(하면|먹으면|마시면)\s*(안|위험|어떻|어떡)|위험(한가|하나|해요|할까|하지)|(해야|먹어야|마셔야)\s*(하|해|되|돼)")
+
+
+def is_decision_question(text: str) -> bool:
+    return bool(DECISION_RE.search(text))
+
+
 def route_topic(text: str) -> str | None:
     for code, rx in TOPIC_RULES:
         if rx.search(text):

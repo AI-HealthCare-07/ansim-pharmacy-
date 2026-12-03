@@ -196,3 +196,15 @@ def test_효능_본문이_ARTICLE_제목에만_있어도_읽는다():
     assert got == ["1. 골관절염(퇴행관절염)의 증상이나 징후의 완화", "2. 급성 통증의 완화"]
     xml2 = '<DOC type="EE"><SECTION><ARTICLE title=""><PARAGRAPH tagName="p">알레르기 비염 증상 완화</PARAGRAPH></ARTICLE></SECTION></DOC>'
     assert permit_paragraphs(xml2, include_titles=True) == ["알레르기 비염 증상 완화"]
+
+
+def test_easy_words_ungrounded_body_term():
+    from app.services.easy_words import ungrounded
+    assert ungrounded("심장 질환이 있으면 약사에게 물어보세요.", "졸릴 수 있습니다. 임부에 대한 안전성 미확립.")
+    assert not ungrounded("심장이 불규칙하게 뛰면 약사에게 물어보세요.", "맥박이 불규칙해지면 투여를 중지한다.")
+
+
+def test_easy_words_ungrounded_no_false_positive():
+    from app.services.easy_words import ungrounded
+    assert not ungrounded("시간을 지켜 먹고 위험하면 약사에게 물어보세요.", "아침 식후 30분에 먹습니다.")
+    assert ungrounded("간 질환이 있으면 약사에게 물어보세요.", "졸릴 수 있습니다.")

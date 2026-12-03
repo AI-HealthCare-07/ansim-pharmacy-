@@ -32,13 +32,55 @@ def _digits(s: str) -> set[str]:
     return set(re.findall(r"\d+", s))
 
 
+# 병명·신체 부위: 결과에 있으면 원문에도 같은 말(또는 뜻이 같은 말)이 있어야 한다.
+BODY_TERMS = {
+    "심장": r"심장|심혈관|심근|심부전|협심|부정맥|맥박|QT|심계항진|심박",
+    "간": r"간장|간\s*(기능|질환|손상|독성|장애|염)|간염|간부전|황달|담즙",
+    "신장": r"신장|콩팥|신\s*(기능|질환|부전|장애)|투석|크레아티닌",
+    "위": r"위장|위염|위\s*(궤양|출혈|통|장관)|소화성\s*궤양|소화\s*(궤양|기관|관)|위식도|위산",
+    "당뇨": r"당뇨|혈당",
+    "혈압": r"혈압|고혈압|저혈압",
+    "천식": r"천식|기관지|호흡",
+    "녹내장": r"녹내장|안압",
+    "전립선": r"전립선|배뇨|소변",
+    "임신": r"임부|임신|수유|태아|태자",
+    "뇌": r"뇌|경련|간질|발작",
+    "암": r"암|종양",
+}
+
+
+# 결과 쪽 검색어: '시간'의 간, '위험'의 위처럼 병명이 아닌 글자는 잡지 않는다.
+OUT_TERMS = {
+    "간": r"간\s*(질환|기능|장애|손상|이\s*안|염)|간장|간경변",
+    "위": r"위\s*(궤양|출혈|염|장|가\s*안|통)|위장|소화성\s*궤양",
+    "신장": r"신장|콩팥|신\s*(질환|기능|부전)",
+    "뇌": r"뇌(?!\w*\s*없)|뇌\s*(질환|졸중|손상)|경련|간질|발작",
+    "암": r"(?<![가-힣])암(?![가-힣])|항암|종양",
+    "혈압": r"혈압",
+    "천식": r"천식|기관지",
+    "임신": r"임신|임부|수유|태아",
+    "전립선": r"전립선",
+    "녹내장": r"녹내장",
+    "당뇨": r"당뇨|혈당",
+    "심장": r"심장|심혈관|부정맥|협심|심부전",
+}
+
+
+def ungrounded(out: str, src: str) -> bool:
+    """결과에 병명·부위가 있는데 원문에 같은 뜻의 말이 없으면 True(지어낸 것으로 본다)."""
+    for term, pat in BODY_TERMS.items():
+        if re.search(OUT_TERMS.get(term, re.escape(term)), out) and not re.search(pat, src):
+            return True
+    return False
+
+
 def validate(out: str, names: list[str], sources: str) -> list[str] | None:
     lines = [l.strip() for l in out.strip().splitlines() if l.strip()]
     if not lines or len(lines) > len(names):
         return None
     allowed = _digits(sources) | _digits(" ".join(names))
     for l in lines:
-        if len(l) > MAX_LINE + 20 or FORBID_RE.search(l) or not _digits(l) <= allowed:
+        if len(l) > MAX_LINE + 20 or FORBID_RE.search(l) or not _digits(l) <= allowed or ungrounded(l, sources):
             return None
         if not l.startswith("·"):
             return None
@@ -113,7 +155,7 @@ def validate_guide(text: str, drugs: list[dict]) -> dict[int, dict]:
                 v = NO_HOW
             if k == "caution" and not d.get("caution"):
                 v = NO_CAUTION
-            if not isinstance(v, str) or not v.strip() or len(v.strip()) > mx or FORBID_RE.search(v) or not _digits(v) <= allowed:
+            if not isinstance(v, str) or not v.strip() or len(v.strip()) > mx or FORBID_RE.search(v) or not _digits(v) <= allowed or ungrounded(v, src):
                 ok = False
                 break
             row[k] = v.strip()

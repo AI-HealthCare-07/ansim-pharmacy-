@@ -222,12 +222,50 @@ async function fillEasy(){
 }
 // 서류 한 장 더 올리기: 같은 방식으로 읽고 약을 찾은 뒤, 사용자가 고른 약만 '추가한 약' 목록에 합친다(서버 변경 없음).
 const MAX_EXTRA=8;
+// 서류별 병명(저장하지 않고 이 탭에서만 기억한다). 날짜 최신순으로 보여 주고, 같은 병명이 여러 날짜에 나오면 알린다.
+let DXS=[];const dxKey=()=>"ansim_dx_"+DOC;
+function saveDx(){try{sessionStorage.setItem(dxKey(),JSON.stringify(DXS))}catch(e){}}
+function restoreDx(){if(DXS.length)return;try{const v=JSON.parse(sessionStorage.getItem(dxKey())||"[]");if(Array.isArray(v))DXS=v}catch(e){}}
+function drawDx(){
+  const box=$("#dxBox"),body=$("#dxBody");if(!box||!body)return;
+  const all=[...(window.__mainDx?[{label:"처음 올린 서류",...window.__mainDx}]:[]),...DXS].filter(x=>(x.dx||[]).length);
+  if(!all.length){box.style.display="none";return}
+  box.style.display="";
+  const g={};
+  all.forEach(e=>e.dx.forEach(x=>{const nm=(x.kcd_name||x.name||"").replace(/^\(양방\)|^\(한방\)/,"").trim(),k=x.kcd_code||nm;if(!k)return;
+    const o=g[k]=g[k]||{nm,code:x.kcd_code||"",dates:new Set(),clinics:new Set(),n:0};if(x.kcd_name)o.nm=nm;  // 사전의 공식 병명(띄어쓰기 있음)이 있으면 그것을 쓴다
+    const key=(e.date||"날짜 없음")+"|"+(e.label||"");if(!o.dates.has(key)){o.n++}o.dates.add(key);if(e.date)o.last=(o.last&&o.last>e.date)?o.last:e.date;if(e.date)o.first=(o.first&&o.first<e.date)?o.first:e.date;if(e.clinic)o.clinics.add(e.clinic)}));
+  const now=new Date(),ago=d=>{const t=new Date(d);if(isNaN(t))return"";const m=(now.getFullYear()-t.getFullYear())*12+now.getMonth()-t.getMonth();return m<=0?"이번 달":m<12?`약 ${m}개월 전`:`약 ${Math.floor(m/12)}년 ${m%12?m%12+"개월 ":""}전`};
+  const rows=Object.values(g).sort((a,b)=>(b.last||"").localeCompare(a.last||""));
+  body.innerHTML=rows.map(o=>`<div class="sent"><b>${esc(o.nm)}</b>${o.code?` <span class="tag">${esc(o.code)}</span>`:""}
+    <div class="note">진료 ${o.n}번${o.first&&o.last?` · ${esc(o.first)}${o.first!==o.last?" ~ "+esc(o.last):""}`:""}${o.last?` · 마지막 ${esc(o.last)} (${ago(o.last)})`:""}</div>
+    ${o.clinics.size?`<div class="note">${[...o.clinics].map(esc).join(", ")}</div>`:""}</div>`).join("")
+    +`<div class="note">서류에 적힌 병명을 날짜로 모아 보여 드려요. 진단이나 판단은 하지 않아요. 자세한 내용은 의사·약사에게 확인하세요.</div>`;
+  const seen=new Set(),dx=[];all.forEach(e=>e.dx.forEach(x=>{const k=x.kcd_code||x.name;if(k&&!seen.has(k)){seen.add(k);dx.push({kcd_code:x.kcd_code||null,name:x.kcd_name||x.name||null})}}));
+  fillDxNotes(dx)}
+const DX_TYPE={CAUTION:"신중히 먹어야 하는 경우",CONTRAINDICATION:"먹으면 안 되는 경우"};
+async function fillDxNotes(dx){
+  const box=$("#dxNotes");if(!box)return;
+  const seqs=window.__gseqs||[];if(!seqs.length||!dx.length){box.innerHTML="";return}
+  box.innerHTML=`<div class="note">병명과 관련된 약 주의 문구를 찾는 중이에요…</div>`;
+  try{
+    const r=await j(API+"/documents/guide/dx-notes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({item_seqs:seqs,diagnoses:dx})});
+    const parts=r.results.map(x=>x.notes.length
+      ?`<div class="sent"><b>${esc(x.diagnosis)}</b>${x.kcd_code?` <span class="tag">${esc(x.kcd_code)}</span>`:""}${x.notes.map(n=>`<div><span class="tag orange">${esc(n.item_name.replace(/\(.*?\)/g,""))}</span> <span class="note">${esc(DX_TYPE[n.type]||"주의")}</span><div>"${esc(n.text)}"</div></div>`).join("")}
+        <div class="note">약사에게: 「${esc(x.diagnosis)}」이 있는데 위 약을 먹어도 되는지 확인해 주세요.</div></div>`
+      :`<div class="note"><b>${esc(x.diagnosis)}</b>: 올린 약의 허가 문서 주의·금기 문장에서 관련 내용을 찾지 못했어요. 안전하다는 뜻은 아니에요.</div>`);
+    if(r.no_rule.length)parts.push(`<div class="note">${r.no_rule.map(esc).join(", ")}: 이 병명은 연결해 찾는 규칙이 없어요. 약사에게 병명을 함께 알려 주세요.</div>`);
+    box.innerHTML=`<h2 style="font-size:1rem;margin:.8rem 0 .3rem">병명과 관련된 약 주의 문구 <span class="note">(식약처 허가 문서 원문)</span></h2>`+parts.join("")
+      +`<div class="note">병명과 약의 주의 문구를 글자로 찾아 그대로 보여 드려요. 먹어도 되는지 판단하지 않아요. 구체적인 내용은 약사에게 확인해 주세요.</div>`;
+  }catch(e){box.innerHTML=`<div class="note">병명 관련 주의 문구를 찾지 못했어요. 병명은 약사에게 알려 주세요.</div>`}
+}
 function openMoreDoc(g){
   const box=$("#docMore");
   box.innerHTML=`<label>문서 종류 <select id="d2t"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진료기록 PDF(처방조제정보)</option></select></label>
     <input type="file" id="d2f" accept="image/*,application/pdf">
     <label><input type="checkbox" id="d2c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
     <label><input type="checkbox" id="d2c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
+    <div class="note">처음 서류와 같은 사람의 서류만 올려 주세요. 올린 뒤 같은 사람인지 확인해요.</div>
     <button class="btn" id="d2go" disabled>글자 읽기 시작</button><div id="d2m" class="note"></div><div id="d2res"></div>`;
   const ok=()=>{$("#d2go").disabled=!($("#d2f").files.length&&$("#d2c1").checked&&$("#d2c2").checked)};
   ["#d2f","#d2c1","#d2c2"].forEach(x=>$(x).addEventListener("change",ok));
@@ -239,30 +277,48 @@ function openMoreDoc(g){
       f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
       const u=await j(API+"/documents",{method:"POST",body:f});
       m("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
-      await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
+      const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
       const d=await j(API+`/documents/${u.document_id}/items`);
-      const have=new Set(g.items.map(x=>x.item_seq).concat(EXTRA.map(x=>x.item_seq)));
-      const found=[],same=[],none=[];
-      d.items.forEach(it=>{
-        const sel=(it.match_candidates||[]).find(c=>c.item_seq===it.matched_item_seq);
-        if(!it.matched_item_seq||!sel){none.push(it.drug_name);return}
-        (have.has(it.matched_item_seq)?same:found).push({item_seq:it.matched_item_seq,item_name:sel.item_name,read:it.drug_name});
-      });
+      const who=(await j(API+`/documents/${DOC}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
       m("");
-      $("#d2res").innerHTML=(found.length?`<div class="note">찾은 약이에요. 올린 서류의 약이 맞는지 확인하고 합칠 약을 골라 주세요.</div>`+found.map((x,i)=>`<label class="sent"><input type="checkbox" class="d2pick" data-i="${i}" checked> <b>${esc(x.item_name)}</b><div class="note">서류에 적힌 이름: ${esc(x.read)}</div></label>`).join("")+`<button class="btn" id="d2add">선택한 약 합치기</button>`:`<div class="note">새로 합칠 약이 없어요.</div>`)
-        +(same.length?`<div class="note">이미 들어 있는 약이라 한 번만 넣어요: ${same.map(x=>esc(x.item_name)).join(", ")}</div>`:"")
-        +(none.length?`<div class="note">약으로 연결하지 못해 합치지 않았어요: ${none.map(esc).join(", ")}. 약사에게 확인하세요.</div>`:"");
-      const add=$("#d2add");
-      if(add)add.onclick=()=>{
-        const pick=[...document.querySelectorAll(".d2pick")].filter(x=>x.checked).map(x=>found[+x.dataset.i]);
-        if(EXTRA.length+pick.length>MAX_EXTRA){$("#d2m").textContent=`한 번에 추가할 수 있는 약은 ${MAX_EXTRA}개까지예요. 일부만 골라 주세요.`;return}
-        pick.forEach(x=>EXTRA.push({item_seq:x.item_seq,item_name:x.item_name,src:"올린 서류"}));
-        if(pick.length){saveExtra();openGuide()}};
+      if(who==="DIFFERENT"){$("#d2res").innerHTML=`<div class="sent em"><b>처음 서류와 다른 사람의 서류로 보여요.</b><div class="note">생년월일이 달라서 합치지 않았어요. 같은 사람의 서류인지 다시 확인해 주세요.</div></div>`;$("#d2go").disabled=false;return}
+      const note={SAME:"이름과 생년월일이 처음 서류와 같아서 같은 사람의 서류로 확인했어요.",LIKELY:"생년월일이 처음 서류와 같아요. 이름은 확인하지 못했어요.",UNKNOWN:"이 서류에서는 이름·생년월일을 읽지 못해 같은 사람인지 확인할 수 없어요."}[who]||"";
+      const show=()=>showMerge(g,u,st,d,note);
+      if(who==="UNKNOWN"){
+        $("#d2res").innerHTML=`<div class="note">${esc(note)}</div><label><input type="checkbox" id="d2same"> 이 서류는 처음 서류와 같은 사람의 서류예요</label><button class="btn" id="d2ok" disabled>확인하고 보기</button><div class="note">다른 사람의 서류를 합치면 안내가 틀릴 수 있어요.</div>`;
+        $("#d2same").onchange=()=>{$("#d2ok").disabled=!$("#d2same").checked};$("#d2ok").onclick=show;
+      }else show();
     }catch(e){m(e.message);$("#d2go").disabled=false}
   };
 }
+function showMerge(g,u,st,d,note){
+  const vs=((st.structured||{}).visits)||[];
+  if(vs.length){vs.forEach(v=>DXS.push({label:"진료내역",clinic:v.clinic,date:v.date,dx:[{kcd_code:v.kcd_code,name:v.name,kcd_name:v.kcd_name}]}));saveDx();drawDx()}
+  else if((d.diagnoses||[]).length){DXS.push({label:$("#d2t").selectedOptions[0].text,date:d.visit_date||null,dx:d.diagnoses});saveDx();drawDx()}
+  const have=new Set(g.items.map(x=>x.item_seq).concat(EXTRA.map(x=>x.item_seq)));
+  const found=[],same=[],none=[],maybe=[];
+  d.items.forEach(it=>{
+    const sel=(it.match_candidates||[]).find(c=>c.item_seq===it.matched_item_seq);
+    if(!it.matched_item_seq||!sel){
+      const cs=(it.match_candidates||[]).filter(c=>c.item_seq&&!have.has(c.item_seq)).slice(0,4);
+      if(cs.length)maybe.push({read:it.drug_name,cands:cs});else none.push(it.drug_name);return}
+    (have.has(it.matched_item_seq)?same:found).push({item_seq:it.matched_item_seq,item_name:sel.item_name,read:it.drug_name});
+  });
+  $("#d2res").innerHTML=`<div class="note">${esc(note)}</div>`+(found.length?`<div class="note">찾은 약이에요. 올린 서류의 약이 맞는지 확인하고 합칠 약을 골라 주세요.</div>`+found.map((x,i)=>`<label class="sent"><input type="checkbox" class="d2pick" data-i="${i}" checked> <b>${esc(x.item_name)}</b><div class="note">서류에 적힌 이름: ${esc(x.read)}</div></label>`).join("")+`<button class="btn" id="d2add">선택한 약 합치기</button>`:maybe.length?"":`<div class="note">새로 합칠 약이 없어요.${vs.length||(d.diagnoses||[]).length?" 병명은 아래 카드에 합쳤어요.":""}</div>`)
+    +(maybe.length?`<div class="note">자동으로 연결하지 못한 약이에요. 서류에 적힌 약과 같은 약을 골라 주세요. 모르면 "선택 안 함"으로 두세요.</div>`+maybe.map((x,i)=>`<div class="sent"><b>서류에 적힌 이름: ${esc(x.read)}</b><select class="d2cand" data-i="${i}" style="width:100%"><option value="">선택 안 함</option>${x.cands.map(c=>`<option value="${esc(c.item_seq)}" data-n="${esc(c.item_name)}">${esc(c.item_name)}</option>`).join("")}</select></div>`).join("")+(found.length?"":`<button class="btn" id="d2add">선택한 약 합치기</button>`):"")
+    +(same.length?`<div class="note">이미 들어 있는 약이라 한 번만 넣어요: ${same.map(x=>esc(x.item_name)).join(", ")}</div>`:"")
+    +(none.length?`<div class="note">약으로 연결하지 못해 합치지 않았어요: ${none.map(esc).join(", ")}. 약사에게 확인하세요.</div>`:"");
+  const add=$("#d2add");
+  if(add)add.onclick=()=>{
+    const pick=[...document.querySelectorAll(".d2pick")].filter(x=>x.checked).map(x=>found[+x.dataset.i]);
+    document.querySelectorAll(".d2cand").forEach(sel=>{if(sel.value&&!pick.some(p=>p.item_seq===sel.value)&&!have.has(sel.value))pick.push({item_seq:sel.value,item_name:sel.selectedOptions[0].dataset.n})});
+    if(EXTRA.length+pick.length>MAX_EXTRA){$("#d2m").textContent=`한 번에 추가할 수 있는 약은 ${MAX_EXTRA}개까지예요. 일부만 골라 주세요.`;return}
+    pick.forEach(x=>EXTRA.push({item_seq:x.item_seq,item_name:x.item_name,src:"올린 서류",doc:u.document_id}));
+    if(pick.length){saveExtra();openGuide()}};
+}
 async function openGuide(){try{
-  restoreExtra();const g=await guideReq("guide");window.__off=g.off_label_note;
+  restoreExtra();restoreDx();const g=await guideReq("guide");window.__off=g.off_label_note;window.__gseqs=g.items.map(x=>x.item_seq);
+  try{const md=await j(API+`/documents/${DOC}/items`);window.__mainDx={date:md.visit_date||null,dx:md.diagnoses||[]}}catch(e){window.__mainDx=null}
   $("#rv").classList.add("hide");$("#gd").classList.remove("hide");document.querySelectorAll("main>h1,main>p.note").forEach(x=>x.classList.add("hide"));
   const em=g.emergency_items.length?g.emergency_items.map(e=>`<div class="sent em"><b>${esc(e.item_name)}</b> 허가 원문<div>${esc(e.text)}${refs(e.ref)}</div></div>`).join(""):"";
   const q=g.other_meds_question;
@@ -271,6 +327,7 @@ async function openGuide(){try{
       <div id="extraChips">${EXTRA.map((x,i)=>`<span class="tag">${esc(x.item_name)} <a href="#" class="rmx" data-i="${i}" title="빼기">✕</a></span>`).join("")}</div>
       <input class="q" id="extraQ" placeholder="약 이름 (예: 타이레놀)" style="width:100%;box-sizing:border-box"><div id="extraRes"></div></div>`;
   const docBox=`<div class="card" id="docBox"><b>서류가 더 있나요?</b><div class="note">진단서·약봉투가 더 있으면 한 장씩 올려 약을 합쳐서 안내해요. 같은 약은 한 번만 넣어요.</div><div id="docMore"><button class="btn sub" id="docOpen">서류 한 장 더 올리기</button></div></div>`;
+  const dxBox=`<div class="card" id="dxBox" style="display:none"><b>서류에 적힌 병명</b><div id="dxBody"></div><div id="dxNotes"></div></div>`;
   const ask1=OTHER?`<div class="note">${OTHER==="yes"?(EXTRA.length?`다른 약 ${EXTRA.length}개를 넣어서 안내서를 만들었어요.`:"다른 약·영양제가 있다고 답하셨어요. 아래에서 약을 추가하면 안내서에 함께 넣어요."):OTHER==="no"?"다른 약·영양제가 없다고 답하셨어요.":"다음에 답하기로 하셨어요."}</div>${OTHER==="yes"?extraBox:""}`
     :`<div class="card"><b>${esc(q.text)}</b><div class="note">${esc(q.note)}</div>${q.choices.map(c=>`<button class="btn sub oth" data-v="${c.value}">${esc(c.label)}</button>`).join("")}</div>`;
   const pairs=g.pairs.length?g.pairs.map(p=>`<div class="sent em"><span class="tag red">함께 복용 금기</span> <b>${esc(p.drug_a)} + ${esc(p.drug_b)}</b>${p.text?'<div>'+esc(p.text)+"</div>":""}${p.remark?'<div class="note">'+esc(p.remark)+"</div>":""}${refs(p.ref)}</div>`).join("")
@@ -280,7 +337,7 @@ async function openGuide(){try{
     const full=it.dur_items.filter(d=>d.text||d.remark),bare=it.dur_items.filter(d=>!d.text&&!d.remark);
     return `<div class="sent em"><b>${esc(it.item_name)}</b>${full.map(d=>`<div><span class="tag orange">${esc(d.label)}</span>${d.text?" "+esc(d.text):""}${d.remark?'<div class="note">'+esc(d.remark)+"</div>":""}${refs(d.ref)}</div>`).join("")}${bare.length?`<div>${bare.map(d=>`<span class="tag orange">${esc(d.label)}</span>${refs(d.ref)}`).join(" ")}<div class="note">${esc(it.dur_no_text_note||"")}</div></div>`:""}</div>`}).join("");
   const skipped=g.skipped.map(s=>`<div class="note"><b>${esc(s.drug_name)}</b>: ${esc(s.reason)}</div>`).join("");
-  const tabs=g.items.map((it,i)=>`<button class="btn sub tab${i?"":" on"}" data-i="${i}">${esc(it.item_name)}${it.added?" (직접 추가)":""}</button>`).join("");
+  const tabs=g.items.map((it,i)=>`<button class="btn sub tab${i?"":" on"}" data-i="${i}">${esc(it.item_name)}${it.added?` (${esc(((EXTRA.find(x=>x.item_seq===it.item_seq)||{}).src)||"직접 추가")})`:""}</button>`).join("");
   const panes=g.items.map((it,i)=>`<div class="pane${i?" hide":""}" data-i="${i}"><div class="note">${esc(it.entp_name||"")} · 올리신 이름: ${esc(it.drug_name)}</div>${it.ingredient_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:""}${permitHtml(it)}</div>`).join("");
   const qs=g.ask_professional,qh=x=>`<div class="sent"><b>${esc(x.question)}</b><div class="note">${esc(x.reason)}</div></div>`;
   const excl=g.skipped.filter(x=>x.reason.includes("AI 안내")).length;
@@ -289,6 +346,7 @@ async function openGuide(){try{
     <div class="emerg">응급 안내<div>${esc(g.emergency_notice)}</div>${em}</div>
     ${ask1}
     ${docBox}
+    ${dxBox}
     <div class="card" id="easyBox"><h2>쉬운 약 설명 <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 아래에서 확인하세요.">[AI 작성]</span></h2><div class="note">쉬운 말로 풀어 쓰는 중이에요…</div></div>
     <div class="card"><h2>① 나에게 맞춘 의약품 정보</h2><div class="note">식약처 고시 의약품 적정사용(DUR) 정보 기준</div>${g.anticancer_note?`<div class="sent em"><b>항암제 안내</b><div>${esc(g.anticancer_note)}</div></div>`:""}${g.rare_note?`<div class="sent em"><b>희귀의약품 안내</b><div>${esc(g.rare_note)}</div></div>`:""}${(g.approval_notes||[]).map(n=>`<div class="sent em"><b>${esc(n.title)}</b><div>${esc(n.drugs.join(", "))}: ${esc(n.text)}</div></div>`).join("")}
       ${skipped}${pairs}${items}${g.check_scope_notes.map(n=>`<div class="note">· ${esc(n)}</div>`).join("")}</div>
@@ -313,7 +371,7 @@ async function openGuide(){try{
       xq.dataset.nf=rows.length?"":v;res.innerHTML=rows.map(c=>`<div class="cand" data-s="${esc(c.item_seq)}" data-n="${esc(c.item_name)}"><b>${esc(c.item_name)}</b><div class="note">${esc(c.entp_name||"")} · 성분: ${esc(c.ingredient||"확인할 수 없어요")}</div><button class="btn" style="margin-top:6px">+ 이 약 추가</button></div>`).join("")||nfNote("b",v);
       res.querySelectorAll(".cand").forEach(c=>c.onclick=()=>{if(EXTRA.some(x=>x.item_seq===c.dataset.s))return;EXTRA.push({item_seq:c.dataset.s,item_name:c.dataset.n});saveExtra();openGuide()});
     }catch(e){}},300)}}
-  $("#docOpen").onclick=()=>openMoreDoc(g);
+  $("#docOpen").onclick=()=>openMoreDoc(g);drawDx();
   $("#readIt").onclick=()=>speak(g);
   fillEasy();
   $("#showSch").onclick=openSchedule;
@@ -322,7 +380,9 @@ async function openGuide(){try{
   window.scrollTo(0,0);
 }catch(e){alert(e.message)}}
 async function openSchedule(){try{
-  const r=await j(API+`/documents/${DOC}/schedule`);
+  const ex={};EXTRA.filter(x=>x.doc).forEach(x=>{(ex[x.doc]=ex[x.doc]||[]).push(x.item_seq)});
+  const exl=Object.entries(ex).map(([document_id,item_seqs])=>({document_id,item_seqs}));
+  const r=exl.length?await j(API+`/documents/${DOC}/schedule`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({extra:exl})}):await j(API+`/documents/${DOC}/schedule`);
   $("#gd").classList.add("hide");$("#sch").classList.remove("hide");
   const t=r.table;const fmt=d=>d?`${+d.slice(5,7)}/${+d.slice(8,10)}`:"";
   let saved={};try{saved=JSON.parse(localStorage.getItem("sch_"+DOC)||"{}")}catch(e){}
@@ -334,7 +394,7 @@ async function openSchedule(){try{
     <tbody>${t.rows.map(w=>`<tr><td>${rowHead(w)}</td>${t.columns.map(c=>`<td>${cell(w.cells[c.key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<div class="card">표에 넣을 약이 없어요.</div>';
   const fnotes=t.footnotes.length?`<div class="card"><h2>주석</h2>${t.footnotes.map(f=>`<div class="sent"><sup>${f.n}</sup> ${f.kind==="PAIR"?"⚠ 함께 먹는 약 · ":f.kind==="MEAL"?"식사 기준 · ":""}<b>${esc(f.drug)}</b> ${esc(f.text)}${f.source?`<div class="note">출처: ${esc(f.source)}</div>`:""}</div>`).join("")}</div>`:"";
   $("#sch").innerHTML=`<div class="row"><button class="btn sub" id="backGd">← 안내서로</button></div>
-    <h1>복약 시간표</h1><p class="note">${esc(r.note)}</p><p class="note">${t.start_date?`처방일(${esc(t.start_date)})부터 계산했어요.`:esc(t.start_note)} ${esc(t.time_note)}</p>
+    <h1>복약 시간표</h1><p class="note">${esc(r.note)}</p>${(r.merge_notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join("")}<p class="note">${t.start_date?`처방일(${esc(t.start_date)})부터 계산했어요.`:esc(t.start_note)} ${esc(t.time_note)}</p>
     ${r.empty?'<div class="card">시간표에 넣을 약이 없어요.</div>':tbl}
     ${t.pair_note?`<p class="note">${esc(t.pair_note)}</p>`:""}${fnotes}
     ${t.columns.length?`<div class="card"><h2>알림 받기</h2><p class="note">위 표의 시각(바꾼 시각이 있으면 그 시각)으로 캘린더 알림 파일을 만들어요. 파일을 열면 휴대폰·컴퓨터 캘린더에 매일 알림이 등록돼요. 알림에는 약 이름이 들어가지 않고 "복약 시각이에요"만 표시돼요. 파일은 서버에 저장되지 않고 내 기기로만 내려받아요. 캘린더에 넣으면 그 캘린더의 동기화 설정을 따라요. 표의 시각은 예시이니, 처방 안내와 다르면 시각을 먼저 바꿔 주세요.</p><button class="btn" id="dlIcs">알림 파일(.ics) 받기</button> <button class="btn sub" id="onNt">이 화면에서 알림 켜기</button> <button class="btn sub" id="tstNt">10초 뒤 테스트 알림</button><p class="note" id="ntMsg">화면에서 켜는 알림은 이 화면(브라우저)이 열려 있을 때만 와요. 앱을 닫아도 오는 알림은 이후에 추가할 예정이에요.</p></div>`:""}

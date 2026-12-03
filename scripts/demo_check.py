@@ -36,6 +36,9 @@ def check(client: httpx.Client, path: Path) -> None:
         return
     print(f"\n== {path.name}  올리기 {t1 - t0:.1f}초 · 정리와 약 연결 {t2 - t1:.1f}초 · 약 {s['total']}개 "
           f"(자동 {s['auto']} / 확인 필요 {s['undecided']} / 모름 {s['unknown']})")
+    tm = (rs.json() or {}).get("timing")
+    if tm:
+        print(f"  └ 서버 안: AI 약 정리 {tm['ai_sec']}초 · 약 찾기 {tm['match_sec']}초")
     for it in d["items"]:
         mark = {"AUTO": "자동", "USER": "직접", "UNKNOWN": "모름", None: "미정"}.get(it["confirmed_by"], "?")
         print(f"  [{mark}] {it['drug_name']} -> {it.get('matched_item_seq') or '연결 없음'}")

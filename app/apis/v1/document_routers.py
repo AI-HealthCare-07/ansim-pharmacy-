@@ -71,7 +71,8 @@ async def structure_document(document_id: _uuid.UUID):
     _t1 = _t.perf_counter()
     items = await match_document(document_id, data["drugs"])
     _lg.getLogger("uvicorn.error").warning("시간: 약 찾기 %.1f초", _t.perf_counter() - _t1)
-    return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": usage}
+    return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": usage,
+            "timing": {"ai_sec": round(_t1 - _t0, 2), "match_sec": round(_t.perf_counter() - _t1, 2)}}
 
 
 _PDF_DRUG_KEYS = ("name", "edi_code", "dose_per_time", "dose_unit", "times_per_day", "total_days", "timing")
@@ -102,10 +103,19 @@ async def _structure_pdf_table(document_id, row):
     from datetime import date as _date
     visit = _date.fromisoformat(parsed["visit_date"]) if parsed["visit_date"] else None
     data = {"doc_kind": "MEDICAL_RECORD", "visit_date": parsed["visit_date"], "drugs": drugs,
-            "diagnoses": parsed["diagnoses"], "unclear": [], "history": history, "row_count": parsed["row_count"]}
+            "diagnoses": parsed["diagnoses"], "visits": parsed.get("visits") or [], "unclear": [], "history": history, "row_count": parsed["row_count"]}
     await _enrich_diagnoses(data["diagnoses"])
+    await _enrich_diagnoses(data["visits"])  # 사전의 공식 병명(띄어쓰기 있음)을 붙인다
     await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), visit,
                                 _json.dumps(data["diagnoses"], ensure_ascii=False))
+    try:  # 같은 사람 비교용 지문(PDF 글자에 이름·생년월일이 있을 때만. 해시만 저장한다)
+        import pymupdf
+        from app.core import config
+        from app.services.pii_mask import identity_fp
+        with pymupdf.open(stream=Path(row["storage_path"]).read_bytes(), filetype="pdf") as pdf:
+            await _repo.save_patient_fp(document_id, identity_fp([ln for pg in pdf for ln in pg.get_text().splitlines()], config.SECRET_KEY))
+    except Exception:
+        pass
     await _repo.mark_pdf_table_parse(document_id)
     items = await match_document(document_id, drugs)
     return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": None}
@@ -143,3 +153,14 @@ async def edit_diagnoses(document_id: _uuid.UUID, body: DiagnosesEditRequest):
         return JSONResponse(status_code=409, content={
             "error_code": "NOT_EDITABLE", "message": "정리가 끝났고 아직 확정하지 않은 문서만 고칠 수 있어요."})
     return {"document_id": str(document_id), "status": row["status"], "diagnoses": items}
+
+
+@document_router.get("/{document_id}/same-person/{other_id}")
+async def same_person_check(document_id: _uuid.UUID, other_id: _uuid.UUID):
+    """두 서류가 같은 사람의 것인지(SAME/LIKELY/UNKNOWN/DIFFERENT). 이름·생년월일 원본이 아니라 해시 지문만 비교한다."""
+    from app.services.pii_mask import same_person
+    a, ok_a = await _repo.get_patient_fp(document_id, DEMO_USER_ID)
+    b, ok_b = await _repo.get_patient_fp(other_id, DEMO_USER_ID)
+    if not (ok_a and ok_b):
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    return {"verdict": same_person(a, b)}

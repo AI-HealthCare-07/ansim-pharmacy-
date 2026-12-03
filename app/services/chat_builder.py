@@ -346,7 +346,7 @@ def answer_decision(code: str, items: list[dict]) -> dict:
     topic = "복용 중에 술을 마셔도 되는지" if code == "GEN-ALCOHOL" else "식사 전에 먹는지, 후에 먹는지"
     visit = [f"{n}: {topic} 알려 주세요." for n in ask] or None
     return _result("ANSWERED", "\n".join(evidence) or "근거로 보여 줄 문장이 없어요.", cites=cites, follow=follow,
-                   headline="\n".join(heads), visit=visit)
+                   headline=_call("약마다 허가 문서를 확인한 결과예요.") + "\n" + "\n".join(heads), visit=visit)
 
 
 def answer_pairs(items: list[dict], pairs: list[dict]) -> dict:

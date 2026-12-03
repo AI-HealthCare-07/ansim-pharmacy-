@@ -65,9 +65,9 @@ def test_meal_and_alcohol_decisions():
              {"item_name": "나", "timing_text": None, "ud": ["식전에 복용한다."], "warnings": [
                 {"warning_type": "DAILY_LIFE", "sentence": "알코올 섭취는 위험을 높일 수 있다", "life_flags": ["ALCOHOL"], "is_emergency": False}]},
              {"item_name": "다", "timing_text": None, "ud": [], "warnings": []}]
-    h = answer_preset("GEN-HOWTO", items)["headline"].splitlines()
+    h = answer_preset("GEN-HOWTO", items)["headline"].splitlines()[1:]  # 첫 줄은 호칭 안내
     assert "처방전 기준 식후 30분" in h[0] and "식전" in h[1] and "약사에게 문의" in h[2]
-    a = answer_preset("GEN-ALCOHOL", items)["headline"].splitlines()
+    a = answer_preset("GEN-ALCOHOL", items)["headline"].splitlines()[1:]
     assert "술은 피하세요" in a[0] and "약사에게 확인" in a[1] and "약사에게 문의" in a[2]
     assert "마셔도 된다" not in " ".join(a)
 
@@ -77,7 +77,7 @@ def test_empty_stomach_is_concrete_and_asks_get_visit_questions():
     items = [{"item_name": "가", "timing_text": None, "ud": ["공복시에는 복용을 피하는 것이 바람직하다."], "warnings": []},
              {"item_name": "나", "timing_text": None, "ud": [], "warnings": []}]
     r = answer_preset("GEN-HOWTO", items)
-    assert "빈속" in r["headline"].splitlines()[0]
+    assert "빈속" in r["headline"].splitlines()[1]
     assert len(r["visit_questions"]) == 2 and r["visit_questions"][1].startswith("나:")
 
 

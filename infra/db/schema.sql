@@ -364,6 +364,7 @@ CREATE TABLE IF NOT EXISTS documents (
   ocr_avg_confidence  NUMERIC(4,3),               -- DOC-006 품질 판단 (예: < 0.6 재촬영)
   ocr_char_count      INTEGER,                    -- DOC-006 품질 판단 (예: < 20자 재촬영)
   ocr_raw             JSONB,                      -- [{page, line_no, text, bbox:[x1,y1,x2,y2], conf}]
+  patient_fp          JSONB,                      -- 같은 사람 서류 비교용 지문 {b,n}(비밀키 해시만, 원본 값 없음)
   structured_json     JSONB,                      -- DOC-003 Pydantic 검증 통과 결과 원본
   hospital_name       TEXT,                       -- DOC-007 병원·약국명 (LLM 입력 금지, 화면 표시만)
   visit_date          DATE,                       -- 진료일·조제일

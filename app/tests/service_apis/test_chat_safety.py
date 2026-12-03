@@ -71,3 +71,26 @@ def test_route_topic():
     assert route_topic("한약도 먹어도 되나요") == "SUP-HERBAL"
     assert route_topic("영양제랑 같이 먹어도 되나요") == "SUP-FOOD"
     assert route_topic("날씨가 좋네요") is None
+
+
+def test_identity_fp_and_same_person():
+    from app.services.pii_mask import identity_fp, same_person
+    k = "test-secret"
+    a = identity_fp(["처방전", "환자 성명 김가상", "생년월일 1980-03-05"], k)
+    b = identity_fp(["성명", "김가상", "주민등록번호 800305-1******"], k)
+    c = identity_fp(["성명 이나영", "생년월일 1975.11.02"], k)
+    d = identity_fp(["처방전", "환자 성명 김*상"], k)
+    assert a["b"] and a["n"] and a["b"] == b["b"] and a["n"] == b["n"]
+    assert same_person(a, b) == "SAME"
+    assert same_person(a, c) == "DIFFERENT"
+    assert same_person(a, d) == "UNKNOWN" and d["n"] is None and d["b"] is None
+    assert same_person(a, {"b": a["b"], "n": None}) == "LIKELY"
+    assert "김가상" not in str(a) and "800305" not in str(a)
+
+
+def test_dx_keywords():
+    from app.services.dx_notes import keywords_for
+    assert "혈압상승" in keywords_for({"kcd_code": "I10.9", "name": "(양방)기타및상세불명의원발성고혈압"})
+    assert "전립선" in keywords_for({"kcd_code": "N40", "name": "(양방)전립선증식증"})
+    assert keywords_for({"kcd_code": "M54.5", "name": "(양방)요통"}) == []
+    assert "당뇨" in keywords_for({"kcd_code": None, "name": "제2형 당뇨병"})

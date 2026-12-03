@@ -56,6 +56,25 @@ async def update_ocr_quality(document_id, status: str, avg_confidence, char_coun
         UPDATE_OCR_QUALITY, [document_id, status, avg_confidence, char_count, error_code, ocr_raw])
 
 
+async def save_patient_fp(document_id, fp: dict | None) -> None:
+    import json
+    from tortoise import connections
+    await connections.get("default").execute_query_dict(
+        "UPDATE documents SET patient_fp = $2::jsonb WHERE document_id = $1",
+        [document_id, json.dumps(fp) if fp and (fp.get("b") or fp.get("n")) else None])
+
+
+async def get_patient_fp(document_id, user_id: int):
+    import json
+    from tortoise import connections
+    rows = await connections.get("default").execute_query_dict(
+        "SELECT patient_fp FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, user_id])
+    if not rows:
+        return None, False
+    v = rows[0]["patient_fp"]
+    return (json.loads(v) if isinstance(v, str) else v), True
+
+
 async def get_for_structure(document_id, user_id: int):
     from tortoise import connections
     rows = await connections.get("default").execute_query_dict(

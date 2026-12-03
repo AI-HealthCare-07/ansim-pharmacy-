@@ -147,3 +147,53 @@ def mask_org_neighbors(lines: list[str], counts: dict, window: int = 2) -> tuple
             out[j] = "[약국정보]"
             counts["ORG_NEAR"] = counts.get("ORG_NEAR", 0) + 1
     return out, counts
+
+
+# ───────── 같은 사람 서류인지 비교하는 지문(가리기 전에 만들고, 원본 값은 어디에도 저장하지 않는다) ─────────
+_NAME_LABEL = re.compile(r"(?:환자\s*)?성\s*명|환자명|수진자")
+_NAME_VAL = re.compile(r"^[\s:：|/]*([가-힣]{2,4})(?![가-힣*])")
+_BIRTH_LABEL = re.compile(r"생년\s*월일")
+_DATE_VAL = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)")
+_RRN_VAL = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})\s*-\s*[1-8]")
+_NAME_STOP = {"환자", "성명", "이름", "보험", "건강", "의사", "약사"}
+
+
+def _hmac(secret: str, kind: str, value: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(secret.encode(), f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
+
+
+def identity_fp(lines: list[str], secret: str) -> dict:
+    """서류 글자(가리기 전)에서 생년월일(YYMMDD)과 이름을 찾아 비밀키로 해시한 값만 돌려준다.
+    {'b': 생년월일 해시 | None, 'n': 이름 해시 | None}. 못 찾으면 None(이름이 별표로 가려진 서류 등)."""
+    birth = name = None
+    for i, line in enumerate(lines):
+        if birth is None:
+            m = _RRN_VAL.search(line)
+            if m:
+                birth = m.group(1) + m.group(2) + m.group(3)
+            elif _BIRTH_LABEL.search(line):
+                tail = line[_BIRTH_LABEL.search(line).end():] + " " + (lines[i + 1] if i + 1 < len(lines) else "")
+                d = _DATE_VAL.search(tail)
+                if d:
+                    birth = d.group(1)[2:] + d.group(2).zfill(2) + d.group(3).zfill(2)
+        if name is None:
+            m = _NAME_LABEL.search(line)
+            if m:
+                v = _NAME_VAL.match(line[m.end():]) or (_NAME_VAL.match(lines[i + 1]) if i + 1 < len(lines) else None)
+                if v and v.group(1) not in _NAME_STOP:
+                    name = v.group(1)
+    return {"b": _hmac(secret, "b", birth) if birth else None, "n": _hmac(secret, "n", name) if name else None}
+
+
+def same_person(a: dict | None, b: dict | None) -> str:
+    """SAME(생년월일·이름 모두 같음) / LIKELY(생년월일만 같고 이름 정보 없음) / DIFFERENT(생년월일이 다름) / UNKNOWN."""
+    a, b = a or {}, b or {}
+    if a.get("b") and b.get("b"):
+        if a["b"] != b["b"]:
+            return "DIFFERENT"
+        if a.get("n") and b.get("n"):
+            return "SAME" if a["n"] == b["n"] else "UNKNOWN"  # 이름만 다르면 글자 읽기 오류일 수 있어 사용자 확인으로 넘긴다
+        return "LIKELY"
+    return "UNKNOWN"

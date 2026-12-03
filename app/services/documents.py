@@ -170,6 +170,9 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
     if v.ok:  # 통과한 사진만 가린 원문을 저장한다. 가림 전 원문은 어디에도 남기지 않는다.
         import json
         from app.services.pii_mask import find_residual_pii, mask_lines
+        from app.core import config
+        from app.services.pii_mask import identity_fp
+        fp = identity_fp(res.lines, config.SECRET_KEY)  # 가리기 전 글자로 지문만 만든다(해시만 저장)
         masked, mask_counts = mask_lines(res.lines)
         if find_residual_pii("\n".join(masked)):
             error_code = "PII_RESIDUAL"
@@ -178,6 +181,8 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
                                   "mask_counts": mask_counts}, ensure_ascii=False)
     await repo.update_ocr_quality(document_id, status, Decimal(str(v.avg_score)),
                                   v.char_count, error_code, ocr_raw)
+    if v.ok and ocr_raw:
+        await repo.save_patient_fp(document_id, fp)
     return {
         "status": status,
         "quality": {"ok": v.ok, "reason": v.reason, "avg_confidence": v.avg_score, "char_count": v.char_count, "mask_counts": mask_counts},

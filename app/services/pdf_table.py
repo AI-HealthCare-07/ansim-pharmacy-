@@ -212,11 +212,38 @@ def extract_rows(data: bytes) -> list[dict]:
 KCD_CELL_RE = re.compile(r"^[A-Z]\d{2}(?:\.?\d{1,3})?$")
 
 
+def _kcd_code(raw) -> str | None:
+    """표의 주상병코드. '나의건강기록' 표는 양방 코드 앞에 A를 붙이므로(AN40 → N40) 그 경우에만 A를 뗀다."""
+    code = _squash(raw).upper()
+    if KCD_CELL_RE.match(code):
+        c = code
+    elif re.match(r"^A[A-Z]\d{2}", code) and KCD_CELL_RE.match(code[1:]):
+        c = code[1:]
+    else:
+        return None
+    return c if "." in c or len(c) <= 3 else c[:3] + "." + c[3:]
+
+
+def _visits(dx_rows: list[dict]) -> list[dict]:
+    """진료 한 건마다 날짜·병원·병명(같은 날짜·병원·병명은 1건). 날짜별 분석에 쓴다."""
+    seen, out = set(), []
+    for r in dx_rows:
+        d = _squash(r.get("date"))
+        d = d if re.match(r"\d{4}-\d{2}-\d{2}$", d) else None
+        code = _kcd_code(r.get("kcd"))
+        name = re.sub(r"[\r\n]+", "", str(r.get("dz_name") or "")).strip() or None
+        clinic = _squash(r.get("clinic")) or None
+        if not code and not name or (d, clinic, code, name) in seen:
+            continue
+        seen.add((d, clinic, code, name))
+        out.append({"date": d, "clinic": clinic, "kcd_code": code, "name": name})
+    return sorted(out, key=lambda x: x["date"] or "", reverse=True)
+
+
 def _diagnoses(dx_rows: list[dict]) -> list[dict]:
     seen, out = set(), []
     for r in dx_rows:
-        code = _squash(r.get("kcd")).upper()
-        code = code if KCD_CELL_RE.match(code) else None
+        code = _kcd_code(r.get("kcd"))
         name = re.sub(r"[\r\n]+", "", str(r.get("dz_name") or "")).strip() or None  # 표 안에서 줄이 바뀐 곳만 이어 붙인다
         if not code and not name or (code, name) in seen:
             continue
@@ -251,4 +278,4 @@ def parse_prescription_pdf(data: bytes) -> dict:
     if not dates:  # 진단만 있는 문서: 진료일 칸에서 가져온다
         dates = [d for d in (_squash(r.get("date")) for r in dx_rows) if re.match(r"\d{4}-\d{2}-\d{2}$", d)]
     return {"format": "HIRA_PRESCRIPTION", "row_count": len(items), "rows": items, "drugs": drugs,
-            "diagnoses": dx, "visit_date": max(dates) if dates else None}
+            "diagnoses": dx, "visits": _visits(dx_rows), "visit_date": max(dates) if dates else None}

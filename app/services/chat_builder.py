@@ -101,6 +101,17 @@ HEADLINES = {  # 근거 문장이 있을 때만 쓰는 고정 안내(약사 확�
     "GEN-HOWTO": "먹는 시간과 횟수는 처방전과 복약 시간표를 따르세요. 아래는 허가 문서의 용법 원문이에요.",
     "FREE": "질문과 가까운 허가 문서의 문장을 찾았어요. 내 상황에 맞는지는 약사에게 확인하세요.",
 }
+CALL_USER = "안심이님, "
+
+
+def _call(text: str) -> str:
+    """답변 첫 문장 맨 앞에 호칭을 한 번만 붙인다(이미 있으면 그대로). 원문 인용·응급 문구에는 쓰지 않는다."""
+    return text if "안심이님" in text else CALL_USER + text
+
+
+REFUSALS = {k: (_call(v[0]), *v[1:]) for k, v in REFUSALS.items()}
+SUPPLEMENT_ANSWERS = {k: (_call(v[0]), *v[1:]) for k, v in SUPPLEMENT_ANSWERS.items()}
+HEADLINES = {k: _call(v) for k, v in HEADLINES.items()}
 PER_DRUG = {  # 약마다 한 줄 요약: (허가 문서에 문구 있음, 없음)
     "GEN-DROWSY": ("졸음·어지러움 주의 문구가 있어요", "허가 문서에서 찾지 못했어요. 졸리면 약사에게 물어보세요"),
     "GEN-PREG": ("임신·수유 관련 문구가 있어요", "허가 문서에서 찾지 못했어요. 약사에게 물어보세요"),

@@ -94,6 +94,21 @@ SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name 
  LIMIT 6
 """
 
+SQL_NAME_PREFIXED = f"""
+SELECT m.item_seq::text AS item_seq, m.item_name, m.entp_name, m.item_ingr_name AS ingredient,
+       {_HAS_CODE} AS has_ingr_code
+  FROM medicines m,
+       LATERAL (SELECT regexp_replace(fn_norm_drug_name($1), '[0-9]+(\\.[0-9]+)?(mg|mcg|g|ml|iu)?$', '') AS b,
+                       fn_norm_drug_name(m.item_name) AS n) q
+ WHERE length(q.b) >= 3
+   AND q.n LIKE '%' || q.b
+   AND length(q.n) > length(q.b)
+   AND m.entp_name LIKE left(q.n, length(q.n) - length(q.b)) || '%'
+   AND EXISTS (SELECT 1 FROM v_active_medicines a WHERE a.item_seq = m.item_seq)
+ ORDER BY m.item_name
+ LIMIT 3
+"""
+
 _DOSE_TAIL = re.compile(r"[0-9]+(\.[0-9]+)?(mg|mcg|g|ml|iu|밀리그람|밀리그램|마이크로그램)?$", re.I)
 _FORM_TAIL = re.compile(r"(서방정|장용정|구강붕해정|캡슐|정|액|시럽)$")
 
@@ -248,6 +263,16 @@ async def match_one(conn, drug: dict) -> dict:
             old = by_seq.get(c["item_seq"])
             if old is not None:
                 c["edi_match"] = old["edi_match"]
+            if old is None or c["score"] > old["score"]:
+                by_seq[c["item_seq"]] = c
+
+    for nm in name_variants(name):  # 제조사 이름이 앞에 붙은 공식 품목명(예: 록소닌정 -> 동화록소닌정, 제조사 동화약품)은 후보로만 둔다
+        if len(nm) < 2:
+            continue
+        for r in await conn.execute_query_dict(SQL_NAME_PREFIXED, [nm]):
+            c = _cand(r, 0.6)
+            c["maker_prefix_match"] = True
+            old = by_seq.get(c["item_seq"])
             if old is None or c["score"] > old["score"]:
                 by_seq[c["item_seq"]] = c
 

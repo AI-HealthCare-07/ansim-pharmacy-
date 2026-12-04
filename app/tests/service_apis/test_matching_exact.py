@@ -101,3 +101,22 @@ def test_name_variants_글자_읽기_오류():
     assert "세레브렉스캡슐200mg" in v and "쎄레브렉스캡슐200mg" in v
     assert name_variants("알레그라정180mg") == ["알레그라정180mg"]
     assert name_variants("") == [""]
+
+
+class ConnP(Conn):
+    def __init__(self, prefixed, name_rows=None):
+        super().__init__([], name_rows)
+        self.prefixed = prefixed
+
+    async def execute_query_dict(self, sql, values):
+        if sql is matching.SQL_NAME_PREFIXED:
+            return self.prefixed
+        return await super().execute_query_dict(sql, values)
+
+
+def test_maker_prefixed_name_is_candidate_only():
+    """처방전 '록소닌정60mg', 공식 '동화록소닌정'(제조사 동화약품): 후보로만 두고 자동 확인하지 않는다."""
+    row = dict(ROW, item_seq="9", item_name="동화록소닌정(록소프로펜나트륨수화물)", entp_name="동화약품(주)")
+    r = run(ConnP([row], [dict(ROW, item_seq="2", item_name="록소펜정60밀리그램", score=0.5)]), name="록소닌정60mg")
+    assert r["confirmed_by"] is None and r["matched_item_seq"] is None
+    assert r["candidates"][0]["item_seq"] == "9" and r["candidates"][0]["maker_prefix_match"] is True

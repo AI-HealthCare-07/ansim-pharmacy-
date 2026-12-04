@@ -19,6 +19,18 @@ def _squash(t: str) -> str:
     return re.sub(r"\s+", "", t or "")
 
 
+_STRENGTH = re.compile(r"[0-9][0-9.,/]*\s*(mg|mcg|g|ml|iu|㎎|밀리그램|밀리그람|마이크로그램|%)?", re.I)
+_FORM = re.compile(r"(필름코팅정|서방정|장용정|구강붕해정|연질캡슐|경질캡슐|캡슐|캡슬|캡술|정|시럽|현탁액|액|산|과립|환)$")
+
+
+def _core(t: str) -> str:
+    """이름에서 괄호·용량·단위·제형을 뗀 핵심 이름(예: '지르텍정10mg' -> '지르텍').
+    정·mg·숫자처럼 거의 모든 약에 들어 있는 글자가 닮음 점수를 채우지 못하게 한다."""
+    n = re.sub(r"\([^)]*\)", "", _squash(t))
+    n = _STRENGTH.sub("", n)
+    return _FORM.sub("", n)
+
+
 def _name_part(line: str) -> str:
     """줄에서 약 이름 부분만 남긴다(뒤의 복용법 문구 앞까지)."""
     return re.split(r"\s{2,}|[·|]", line.strip())[0].strip()
@@ -35,8 +47,9 @@ async def find_by_reread(conn, drug_name: str, lines: list[str]) -> dict | None:
         if len(_squash(name)) < 2 or name in seen:
             continue
         seen.add(name)
-        if difflib.SequenceMatcher(None, base, _squash(name)).ratio() < LOCATE_MIN:
-            continue
+        cb, cn = _core(base), _core(name)
+        if len(cb) < 2 or len(cn) < 2 or difflib.SequenceMatcher(None, cb, cn).ratio() < LOCATE_MIN:
+            continue  # 용량·제형(정, mg)만 닮은 줄은 같은 줄이 아니다
         m = await match_one(conn, {"name": name})
         if m["kind"] == "AUTO":
             return {**m, "read_name": name}

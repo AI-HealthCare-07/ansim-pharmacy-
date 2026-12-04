@@ -29,3 +29,9 @@ def test_not_found_returns_none():
 def test_unrelated_line_not_used_even_if_exact():
     r = asyncio.run(find_by_reread(Conn("울트라셋정"), "세레브렉스캡슬200mg", ["울트라셋정"]))
     assert r is None
+
+
+def test_only_form_and_unit_similar_line_not_used():
+    """록소닌정60mg 와 지르텍정10mg 는 '정'·'0mg'만 닮는다. 같은 줄로 보면 안 된다(2026-12-04 발견)."""
+    r = asyncio.run(find_by_reread(Conn("지르텍정10mg"), "록소닌정60mg", ["지르텍정10mg"]))
+    assert r is None

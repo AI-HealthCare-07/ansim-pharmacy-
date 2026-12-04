@@ -45,3 +45,10 @@ def test_identity_fp_value_before_label():
     k = "k"
     lines = ["진단서", "김안심", "환자성명", "1985-03-12", "생년월일", "2026-12-01", "진단일", "본태성(일차성)고혈압", "병명"]
     assert member_match(member_fp(1985, "김안심", k), identity_fp(lines, k)) == "SAME"
+
+
+def test_efficacy_ignores_juwiyeom():
+    from app.services.dx_match import efficacy_sentences
+    ee = "연조직 류마티스의 국소형(건초염, 어깨손증후군, 점액낭염, 관절주위염 등)"
+    assert efficacy_sentences(ee, ["위염"]) == []
+    assert efficacy_sentences("급성 위염의 염증 완화", ["위염"]) != []

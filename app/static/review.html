@@ -3,7 +3,7 @@
 <title>안심약국 · 약 확인</title>
 <style>
 :root{--bg:#FDFBF7;--mint:#D2F2E8;--ink:#2C3E50;--main:#55C1B8;--mainink:#1F2D2B;--warn:#FF8A65;--line:#e4e0d8;--mqbg:#FFF6D6;--mqin:#FFFFFF;--mqedge:#F2D98A;--mqline:#F0B23C}
-@media(prefers-color-scheme:dark){:root{--bg:#1c2428;--mint:#24433c;--ink:#e8eef0;--line:#3a464b;--mqbg:#3d3720;--mqin:#2b3438;--mqedge:#8a7433;--mqline:#d9a441}}
+@media(prefers-color-scheme:dark){.card.ans{background:#16302a;border-color:#3f8a76}:root{--bg:#1c2428;--mint:#24433c;--ink:#e8eef0;--line:#3a464b;--mqbg:#3d3720;--mqin:#2b3438;--mqedge:#8a7433;--mqline:#d9a441}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Apple SD Gothic Neo",sans-serif}
 main{max-width:640px;margin:0 auto;padding:16px}
 h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:0}
@@ -33,6 +33,12 @@ label{display:block;margin:6px 0}input[type=text]{width:100%;padding:9px;border:
 .sent.lvdup{border:1.5px solid #7C5CE0;border-left:8px solid #7C5CE0;background:#FFFFFF;color:#2a1f4d;border-radius:0 8px 8px 0;padding:6px 10px}
 .card.ban{background:var(--mint);border-radius:14px}
 .emerg .emn{background:#FFFFFF;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0 0;font-weight:400}
+.card.ans{animation:ansflash 1.6s ease-out 1}
+@keyframes ansflash{0%{box-shadow:0 0 0 0 rgba(85,193,184,.9);transform:scale(1.012)}60%{box-shadow:0 0 0 14px rgba(85,193,184,0)}100%{box-shadow:0 0 0 0 rgba(85,193,184,0);transform:scale(1)}}
+.newb{display:inline-block;font-size:.8rem;font-weight:700;background:#55C1B8;color:#1F2D2B;border-radius:99px;padding:1px 10px;vertical-align:middle;animation:newfade .5s ease 8s forwards}
+@keyframes newfade{to{opacity:0;font-size:0;padding:0;margin:0}}
+@media(prefers-reduced-motion:reduce){.card.ans{animation:none}}
+.card.ans{background:#F0FBF7;border:1.5px solid #9ED9C7;border-radius:10px}
 .sent.lvapr{border:1.5px solid #1E6FD9;border-left:8px solid #1E6FD9;background:#E3F2FD;color:#0d2a4d;border-radius:0 8px 8px 0;padding:6px 10px}
 .tag.apr{background:#FFFFFF;border:1px solid #1E6FD9;color:#0f4c9c}
 .rk.a{background:#fff;border:1px solid #1E6FD9;color:#0f4c9c}
@@ -49,7 +55,8 @@ label{display:block;margin:6px 0}input[type=text]{width:100%;padding:9px;border:
 table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table.sch td{border:1px solid #d0d7de;padding:8px;vertical-align:top;text-align:left}table.sch th{background:#f3f6fa}input.tm{font-size:16px;min-height:36px}
 </style></head><body><main>
 <h1>처방전 약 확인</h1>
-<p class="note">약사법에 따라 최종 확인은 약사가 해요. 이 화면은 연구·시연용이며 가상 처방전만 올려 주세요.</p>
+<div id="memberBar" class="note"></div>
+<p class="note">약사법에 따라 최종 확인은 약사가 해요. 이 화면은 연구·시연용이며 가상 서류(처방전·약봉투·진단서)만 올려 주세요.</p>
 
 <section id="up" class="card">
   <label>문서 종류 <select id="dt"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진단서·진료내역 (사진 또는 PDF)</option></select></label>
@@ -76,6 +83,9 @@ table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table
 
 <script>
 const API="/api/v1";let DOC=null;
+(async()=>{try{const m=await (await fetch(API+"/documents/member-info")).json();
+  const sex=m.gender_label||"확인 안 됨";
+  document.getElementById("memberBar").innerHTML=`<b>로그인 회원</b> ${esc(m.name||"")}님 · <b>${esc(sex)}</b>${m.birth_year?` · ${esc(String(m.birth_year))}년생`:""}${sex==="남성"?" · 임부 금기 항목은 회색으로 표시돼요":""}`}catch(e){}})();
 const NFC={};
 function refreshVisitQs(){const b=document.getElementById("vqBox");if(!b||!window.__vq)return;const {qs,qh}=window.__vq;let ex=[];
   try{ex=(JSON.parse(sessionStorage.getItem("myQs:"+DOC)||"[]")||[]).filter(x=>typeof x==="string"&&NF_RX.test(x)).map(x=>({question:x,reason:"직접 입력한 이름을 이 서비스에서 찾지 못했어요."}))}catch(e){}
@@ -112,19 +122,28 @@ $("#go").onclick=async()=>{
     TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1)/1000).toFixed(1)}초`;
     const d0=await j(API+`/documents/${DOC}/items`);
     if(!(d0.items||[]).length&&(d0.diagnoses||[]).length){  // 진단서만 올린 경우: 약 목록이 없으니 처방전·복약설명서를 먼저 받는다
-      PENDING_DX.push({id:DOC,date:d0.visit_date||null,dx:d0.diagnoses});DOC=null;
+      PENDING_DX.push({id:DOC,date:d0.visit_date||null,dx:d0.diagnoses});savePending();DOC=null;
       $("#go").disabled=false;$("#file").value="";$("#dt").value="PRESCRIPTION";ready();
-      document.querySelectorAll(".notme,.needrx").forEach(x=>x.remove());msg("");
-      $("#msg").insertAdjacentHTML("afterend",`<div class="sent dx needrx"><b>진단서를 읽었어요. 이제 처방전이나 약봉투·복약설명서를 올려 주세요.</b><div class="note">상병: ${esc(d0.diagnoses.map(x=>`${x.kcd_code||""} ${x.name||""}`.trim()).join(", "))}<br>약 목록은 처방전·복약설명서에서 읽어요. 진단서는 기억해 두었다가 안내서에 병명과 약의 주의 문구를 함께 보여 드려요. 문서 종류를 처방전 또는 약봉투·복약안내로 바꿔 올려 주세요.</div></div>`);
+      msg("");showNeedRx();
       return}
     await load();
     if(PENDING_DX.length){  // 먼저 올린 진단서를 새 안내서에 붙인다(본인 서류일 때만)
       const keep=[];for(const p of PENDING_DX){const v=await j(API+`/documents/${DOC}/same-person/${p.id}`).then(r=>r.verdict).catch(()=>"UNKNOWN");if(v!=="DIFFERENT")keep.push({label:"먼저 올린 진단서",date:p.date,dx:p.dx})}
-      PENDING_DX=[];if(keep.length){DXS=keep;saveDx()}
+      PENDING_DX=[];savePending();if(keep.length){DXS=keep;saveDx()}
     }
   }catch(e){msg(e.message);$("#go").disabled=false}
 };
 let PENDING_DX=[];
+try{const v=JSON.parse(sessionStorage.getItem("ansim_pending_dx")||"{}");if(v&&Date.now()-(v.ts||0)<30*60*1000&&Array.isArray(v.list))PENDING_DX=v.list}catch(e){}  // 30분 안에 올린 진단서만 기억
+const savePending=()=>{try{sessionStorage.setItem("ansim_pending_dx",JSON.stringify({ts:Date.now(),list:PENDING_DX}))}catch(e){}};
+function showNeedRx(){
+  document.querySelectorAll(".notme,.needrx").forEach(x=>x.remove());
+  if(!PENDING_DX.length)return;
+  const rows=PENDING_DX.map((p,i)=>`<div class="note">${i+1}. 상병: ${esc(p.dx.map(x=>`${x.kcd_code||""} ${x.name||""}`.trim()).join(", "))}${p.date?` (${esc(p.date)})`:""} <button class="btn sub dropDx" data-i="${i}">빼기</button></div>`).join("");
+  $("#msg").insertAdjacentHTML("afterend",`<div class="sent dx needrx"><b>진단서 ${PENDING_DX.length}장을 읽었어요. 이제 처방전이나 약봉투·복약설명서를 올려 주세요.</b>${rows}<div class="note">같은 분의 다른 진단서(다른 병원·지난 진료)가 더 있으면 이어서 올려 주세요. 약 목록은 처방전·복약설명서에서 읽어요. 진단서는 기억해 두었다가 안내서에 병명과 약의 주의 문구를 함께 보여 드려요. 문서 종류를 처방전 또는 약봉투·복약안내로 바꿔 올려 주세요.</div></div>`);
+  document.querySelectorAll(".dropDx").forEach(b=>b.onclick=()=>{PENDING_DX.splice(+b.dataset.i,1);savePending();showNeedRx();if(!PENDING_DX.length)$("#dt").value="PRESCRIPTION"});
+}
+showNeedRx();
 
 async function load(){
   const d=await j(API+`/documents/${DOC}/items`);
@@ -608,7 +627,7 @@ async function openChat(){try{
     const nextCodes=[...a.follow_up_presets,...gen.map(g=>g.preset_code)].filter((x,i,arr)=>Q[x]&&!asked.has(x)&&arr.indexOf(x)===i).slice(0,3);
     const fu=`<div class="fu"><div class="note">이어서 물어보기</div>${chips(nextCodes.map(x=>({preset_code:x,question_text:Q[x]})))} ${chips([{preset_code:"__FREE__",question_text:"직접 입력하기"},{preset_code:"__END__",question_text:"더 이상 물어볼 게 없어요"}],"")}</div>`;
     return `<div class="card" style="text-align:right"><b>${esc(r.question_text)}</b></div>
-      <div class="card ${refusal?"warn":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약국"}${a.ai_generated?` <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 근거에서 확인하세요.">[AI 작성]</span>`:""}</h2>${body}${cites}${vq}${mq}${fu}
+      <div class="card ${refusal?"warn":a.answer_status==="ANSWERED"?"ans":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약국 답변"}${(!refusal&&a.answer_status==="ANSWERED")?` <span class="newb">✔ 새 답변</span>`:""}${a.ai_generated?` <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 근거에서 확인하세요.">[AI 작성]</span>`:""}</h2>${body}${cites}${vq}${mq}${fu}
       ${a.skipped_note?`<div class="note">⚠ ${esc(a.skipped_note)}</div>`:""}<div class="note">${esc(a.disclaimer)}</div></div>`};
   const showSum=r=>{if(!r.summary)return;$("#sumBox").innerHTML=`<div class="card"><h2>이전 대화 요약</h2>${esc(r.summary).split("\n").map(l=>`<div class="sent">${l}</div>`).join("")}<div class="note">대화가 길어져서 간추렸어요. 답의 내용은 위 대화에서 확인하세요.</div></div>`};
   const ask=async code=>{asked.add(code);try{const r=await j(API+`/chat/sessions/${c.session_id}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({preset_code:code,extra_item_seqs:EXTRA.map(x=>x.item_seq)})});

@@ -34,6 +34,18 @@ def core_terms(dx: dict) -> list[str]:
     return out
 
 
+def _has_term(text: str, term: str) -> bool:
+    """핵심어가 다른 병명의 일부(관절주위염의 '위염' 등)가 아니라 그 병명으로 들어 있는지 본다."""
+    start = 0
+    while True:
+        i = text.find(term, start)
+        if i < 0:
+            return False
+        if not (term.startswith("위") and i > 0 and text[i - 1] == "주"):  # 주위염(관절주위염·치주위염)은 위염이 아니다
+            return True
+        start = i + 1
+
+
 def efficacy_sentences(ee: str | None, terms: list[str], limit: int = 3) -> list[str]:
     """효능·효과 원문에서 핵심어가 들어 있는 문장을 그대로 고른다."""
     if not ee or not terms:
@@ -41,7 +53,7 @@ def efficacy_sentences(ee: str | None, terms: list[str], limit: int = 3) -> list
     found: list[str] = []
     for s in _SPLIT.split(ee):
         s = (s or "").strip()
-        if 2 <= len(s) <= 300 and any(t in s.replace(" ", "") for t in terms) and s not in found:
+        if 2 <= len(s) <= 300 and any(_has_term(s.replace(" ", ""), t) for t in terms) and s not in found:
             found.append(s)
         if len(found) >= limit:
             break

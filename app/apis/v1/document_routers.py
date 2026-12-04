@@ -179,3 +179,16 @@ async def member_check(document_id: _uuid.UUID):
     if not rows:
         return {"verdict": "UNKNOWN"}
     return {"verdict": member_match(member_fp(rows[0]["birth_year"], rows[0]["name"], config.SECRET_KEY), fp)}
+
+@document_router.get("/member-info")
+async def member_info():
+    """화면 위쪽에 보여 줄 로그인 회원 정보(이름·성별·출생 연도). 서류와 비교하는 기준이 이 회원이다."""
+    from tortoise import connections
+    rows = await connections.get("default").execute_query_dict(
+        "SELECT name, birth_year, gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+    if not rows:
+        return {"name": None, "gender": None, "gender_label": "확인 안 됨", "birth_year": None}
+    r = rows[0]
+    g = str(r["gender"] or "").upper()
+    label = "남성" if g in ("M", "MALE") else "여성" if g in ("F", "FEMALE") else "확인 안 됨"
+    return {"name": r["name"], "gender": g or None, "gender_label": label, "birth_year": r["birth_year"]}

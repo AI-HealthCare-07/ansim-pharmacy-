@@ -36,9 +36,13 @@ label{display:block;margin:6px 0}input[type=text]{width:100%;padding:9px;border:
 .sent.lvapr{border:1.5px solid #1E6FD9;border-left:8px solid #1E6FD9;background:#E3F2FD;color:#0d2a4d;border-radius:0 8px 8px 0;padding:6px 10px}
 .tag.apr{background:#FFFFFF;border:1px solid #1E6FD9;color:#0f4c9c}
 .rk.a{background:#fff;border:1px solid #1E6FD9;color:#0f4c9c}
+.sent.lvdx{border:1.5px solid #C9A227;border-left:8px solid #C9A227;background:#FFF9D6;color:#3a3000;border-radius:0 8px 8px 0;padding:6px 10px}
+.rk.x{background:#fff;border:1px solid #C9A227;color:#6b5400}
+.tag.dx{background:#fff;border:1px solid #C9A227;color:#6b5400}
+.dmuted{opacity:.5;filter:grayscale(1)}
 .prio{margin:10px 0;font-weight:700}.prio .sent{margin:6px 0}
 .rk{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px}.rk.b{background:#fff;border:1px solid #D93025;color:#9b1c14}.rk.d{background:#fff;border:1px solid #7C5CE0;color:#4a2fa0}
-@media(prefers-color-scheme:dark){.sent.lvapr{background:#16314d;color:#dcebff}.emerg,.sent.lvem{background:#4a4015;color:#fff3c4}.sent.lvdup{background:#2b3438;color:#ece8ff}.sent.lvban{background:#5a2a22;color:#ffe9e3}}
+@media(prefers-color-scheme:dark){.sent.lvdx{background:#3d3716;color:#fff6c9}.sent.lvapr{background:#16314d;color:#dcebff}.emerg,.sent.lvem{background:#4a4015;color:#fff3c4}.sent.lvdup{background:#2b3438;color:#ece8ff}.sent.lvban{background:#5a2a22;color:#ffe9e3}}
 #gd{font-size:18px}#gd .note,#gd .sent{font-size:18px}#gd .btn{min-height:48px}
 .tag.red{background:#FFD3C7;color:#4a1a0d}.tag.orange{background:#FFE6C2;color:#4a2f0d}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}.btn.tab.on{background:var(--main);border-color:var(--main);font-weight:600}
@@ -48,7 +52,7 @@ table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table
 <p class="note">약사법에 따라 최종 확인은 약사가 해요. 이 화면은 연구·시연용이며 가상 처방전만 올려 주세요.</p>
 
 <section id="up" class="card">
-  <label>문서 종류 <select id="dt"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진료기록 PDF(처방조제정보)</option></select></label>
+  <label>문서 종류 <select id="dt"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진단서·진료내역 (사진 또는 PDF)</option></select></label>
   <input type="file" id="file" accept="image/*,application/pdf">
   <label><input type="checkbox" id="c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
   <label><input type="checkbox" id="c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
@@ -90,6 +94,8 @@ let TIMING="";const RETRIED=new Map();const LOOSE=new Map();
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const msg=t=>$("#msg").textContent=t;
+const dtype=(v,f)=>v==="MEDICAL_RECORD_PDF"&&f&&f.type!=="application/pdf"&&!/\.pdf$/i.test(f.name||"")?"OTHER":v;  // 진단서·진료내역은 사진이면 글자 읽기, PDF면 표 읽기로 자동 구분
+
 async function j(url,opt){const r=await fetch(url,opt);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||("오류 "+r.status));return b}
 function ready(){$("#go").disabled=!($("#file").files.length&&$("#c1").checked&&$("#c2").checked)}
 ["#file","#c1","#c2"].forEach(s=>$(s).addEventListener("change",ready));
@@ -97,15 +103,28 @@ function ready(){$("#go").disabled=!($("#file").files.length&&$("#c1").checked&&
 $("#go").onclick=async()=>{
   try{
     $("#go").disabled=true;msg("올리는 중…");const t0=performance.now();
-    const f=new FormData();f.append("file",$("#file").files[0]);f.append("doc_type",$("#dt").value);
+    const f=new FormData();f.append("file",$("#file").files[0]);f.append("doc_type",dtype($("#dt").value,$("#file").files[0]));
     f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
     const u=await j(API+"/documents",{method:"POST",body:f});DOC=u.document_id;const t1=performance.now();
     msg("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
     await j(API+`/documents/${DOC}/structure`,{method:"POST"});const t2=performance.now();
+    if(await memberVerdict(DOC)==="DIFFERENT"){msg("");$("#go").disabled=false;msg("");document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
     TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1)/1000).toFixed(1)}초`;
+    const d0=await j(API+`/documents/${DOC}/items`);
+    if(!(d0.items||[]).length&&(d0.diagnoses||[]).length){  // 진단서만 올린 경우: 약 목록이 없으니 처방전·복약설명서를 먼저 받는다
+      PENDING_DX.push({id:DOC,date:d0.visit_date||null,dx:d0.diagnoses});DOC=null;
+      $("#go").disabled=false;$("#file").value="";$("#dt").value="PRESCRIPTION";ready();
+      document.querySelectorAll(".notme,.needrx").forEach(x=>x.remove());msg("");
+      $("#msg").insertAdjacentHTML("afterend",`<div class="sent dx needrx"><b>진단서를 읽었어요. 이제 처방전이나 약봉투·복약설명서를 올려 주세요.</b><div class="note">상병: ${esc(d0.diagnoses.map(x=>`${x.kcd_code||""} ${x.name||""}`.trim()).join(", "))}<br>약 목록은 처방전·복약설명서에서 읽어요. 진단서는 기억해 두었다가 안내서에 병명과 약의 주의 문구를 함께 보여 드려요. 문서 종류를 처방전 또는 약봉투·복약안내로 바꿔 올려 주세요.</div></div>`);
+      return}
     await load();
+    if(PENDING_DX.length){  // 먼저 올린 진단서를 새 안내서에 붙인다(본인 서류일 때만)
+      const keep=[];for(const p of PENDING_DX){const v=await j(API+`/documents/${DOC}/same-person/${p.id}`).then(r=>r.verdict).catch(()=>"UNKNOWN");if(v!=="DIFFERENT")keep.push({label:"먼저 올린 진단서",date:p.date,dx:p.dx})}
+      PENDING_DX=[];if(keep.length){DXS=keep;saveDx()}
+    }
   }catch(e){msg(e.message);$("#go").disabled=false}
 };
+let PENDING_DX=[];
 
 async function load(){
   const d=await j(API+`/documents/${DOC}/items`);
@@ -255,7 +274,29 @@ function drawDx(){
     ${o.clinics.size?`<div class="note">${[...o.clinics].map(esc).join(", ")}</div>`:""}</div>`).join("")
     +`<div class="note">서류에 적힌 병명을 날짜로 모아 보여 드려요. 진단이나 판단은 하지 않아요. 자세한 내용은 의사·약사에게 확인하세요.</div>`;
   const seen=new Set(),dx=[];all.forEach(e=>e.dx.forEach(x=>{const k=x.kcd_code||x.name;if(k&&!seen.has(k)){seen.add(k);dx.push({kcd_code:x.kcd_code||null,name:x.kcd_name||x.name||null})}}));
-  fillDxNotes(dx)}
+  fillDxMatch(dx);fillDxNotes(dx)}
+async function fillDxMatch(dx){
+  const box=$("#dxMatch");if(!box)return;
+  const seqs=window.__gseqs||[];if(!seqs.length||!dx.length){box.innerHTML="";return}
+  try{
+    const r=await j(API+"/documents/guide/dx-match",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({item_seqs:seqs,diagnoses:dx})});
+    const nm=d=>esc(d.item_name.replace(/\(.*?\)/g,""));
+    const hit=r.results.filter(x=>x.drugs.some(d=>d.found)),miss=r.results.filter(x=>!x.drugs.some(d=>d.found));
+    const parts=hit.map(x=>`<div class="sent"><b>${esc(x.diagnosis)}</b>${x.kcd_code?` <span class="tag">${esc(x.kcd_code)}</span>`:""}${x.drugs.filter(d=>d.found).map(d=>`<div><span class="tag">${nm(d)}</span> <span class="note">허가 효능·효과에 이 병명이 적혀 있어요</span>${d.sentences.map(t=>`<div>"${esc(t)}"</div>`).join("")}</div>`).join("")}</div>`);
+    if(miss.length)parts.push(`<div class="note">${miss.map(x=>esc(x.diagnosis)).join(", ")}: 올린 약의 허가 효능·효과 글에서 이 병명을 찾지 못했어요. 약사에게 병명을 알려 주세요.</div>`);
+    box.innerHTML=`<h2 style="font-size:1rem;margin:.8rem 0 .3rem">병명과 약의 허가 효능 연결 <span class="note">(식약처 허가 문서 원문)</span></h2>`+parts.join("")
+      +`<div class="note">병명이 약의 효능·효과 글에 적혀 있는지만 글자로 찾아 보여 드려요. 맞는지 판단하지 않고, 못 찾았다고 맞지 않는다는 뜻도 아니에요.</div>`;
+  }catch(e){box.innerHTML=""}
+}
+let DXF=[];const dxfKey=()=>"ansim_dxf_"+DOC;  // 병명 관련 주의 문구가 있는 약(병명별). 안내서·복약상담·복약시간표에서 같은 표시를 쓴다
+function saveDxf(){try{sessionStorage.setItem(dxfKey(),JSON.stringify(DXF))}catch(e){}}
+function restoreDxf(){if(DXF.length)return;try{const v=JSON.parse(sessionStorage.getItem(dxfKey())||"[]");if(Array.isArray(v))DXF=v}catch(e){}}
+const dxNames=()=>{restoreDxf();return [...new Set(DXF.flatMap(x=>x.drugs))]};
+function fillDxItems(){restoreDxf();document.querySelectorAll(".dxItem").forEach(el=>{
+  const n=(el.dataset.n||"").replace(/\(.*?\)/g,"");
+  const rows=DXF.flatMap(x=>(x.notes||[]).filter(t=>n.includes(t.drug)||t.drug.includes(n)).map(t=>({dx:x.diagnosis,...t})));
+  el.innerHTML=rows.map(t=>`<div class="sent lvdx"><span class="tag dx">◈ 병명 확인</span> <b>${esc(t.dx)}</b> <span class="note">${esc(DX_TYPE[t.type]||"주의")}</span><div>"${esc(t.text)}"</div>${t.direct===false?'<div class="note">병명과 같은 말은 아니고 관련 위장관·질환 문구예요.</div>':""}</div>`).join("")+(rows.length?`<div class="note">◈ 이 병명이 있으니 복약지도를 받고 복용하세요.</div>`:"")})}
+function dxBanner(){restoreDxf();return DXF.map(x=>`<div class="sent lvdx prio">◈ 「${esc(x.diagnosis)}」이 서류에 적혀 있어요. ${x.drugs.map(esc).join(", ")} 약은 허가 문서에 이 병명과 관련된 주의 문구가 있어요. 약사에게 복약지도를 받고 복용하세요.</div>`).join("")}
 const DX_TYPE={CAUTION:"신중히 먹어야 하는 경우",CONTRAINDICATION:"먹으면 안 되는 경우"};
 async function fillDxNotes(dx){
   const box=$("#dxNotes");if(!box)return;
@@ -264,17 +305,32 @@ async function fillDxNotes(dx){
   try{
     const r=await j(API+"/documents/guide/dx-notes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({item_seqs:seqs,diagnoses:dx})});
     const parts=r.results.map(x=>x.notes.length
-      ?`<div class="sent"><b>${esc(x.diagnosis)}</b>${x.kcd_code?` <span class="tag">${esc(x.kcd_code)}</span>`:""}${x.notes.map(n=>`<div><span class="tag orange">${esc(n.item_name.replace(/\(.*?\)/g,""))}</span> <span class="note">${esc(DX_TYPE[n.type]||"주의")}</span><div>"${esc(n.text)}"</div></div>`).join("")}
-        <div class="note">약사에게: 「${esc(x.diagnosis)}」이 있는데 위 약을 먹어도 되는지 확인해 주세요.</div></div>`
-      :`<div class="note"><b>${esc(x.diagnosis)}</b>: 올린 약의 허가 문서 주의·금기 문장에서 관련 내용을 찾지 못했어요. 안전하다는 뜻은 아니에요.</div>`);
-    if(r.no_rule.length)parts.push(`<div class="note">${r.no_rule.map(esc).join(", ")}: 이 병명은 연결해 찾는 규칙이 없어요. 약사에게 병명을 함께 알려 주세요.</div>`);
-    box.innerHTML=`<h2 style="font-size:1rem;margin:.8rem 0 .3rem">병명과 관련된 약 주의 문구 <span class="note">(식약처 허가 문서 원문)</span></h2>`+parts.join("")
-      +`<div class="note">병명과 약의 주의 문구를 글자로 찾아 그대로 보여 드려요. 먹어도 되는지 판단하지 않아요. 구체적인 내용은 약사에게 확인해 주세요.</div>`;
-  }catch(e){box.innerHTML=`<div class="note">병명 관련 주의 문구를 찾지 못했어요. 병명은 약사에게 알려 주세요.</div>`}
+      ?`<div class="sent lvdx"><b>${esc(x.diagnosis)}</b>${x.kcd_code?` <span class="tag">${esc(x.kcd_code)}</span>`:""}${x.notes.map(n=>`<div><span class="tag orange">${esc(n.item_name.replace(/\(.*?\)/g,""))}</span> <span class="note">${esc(DX_TYPE[n.type]||"주의")}</span><div>"${esc(n.text)}"</div>${n.direct===false?`<div class="note">병명과 같은 말은 아니고 관련 위장관·질환 문구예요.</div>`:""}</div>`).join("")}
+        <div class="note">◈ 약사에게: 「${esc(x.diagnosis)}」이 있는데 위 약을 먹어도 되는지 확인하고, 복약지도를 받고 복용하세요.</div></div>`
+      :"");
+    if(!parts.some(x=>x)){box.innerHTML="";return}
+    try{  // 병명에서 찾은 주의 문구가 있으면 '병원·약국에 물어볼 질문 모음'에도 넣는다
+      const key="myQs:"+DOC,sv=JSON.parse(sessionStorage.getItem(key)||"[]");
+      DXF=r.results.filter(x=>x.notes.length).map(x=>({diagnosis:x.diagnosis,drugs:[...new Set(x.notes.map(n=>n.item_name.replace(/\(.*?\)/g,"")))],notes:x.notes.map(n=>({drug:n.item_name.replace(/\(.*?\)/g,""),type:n.type,text:n.text,direct:n.direct}))}));saveDxf();fillDxItems();
+      r.results.filter(x=>x.notes.length).forEach(x=>{const t=`◈ 「${x.diagnosis}」이 있는데 ${[...new Set(x.notes.map(n=>n.item_name.replace(/\(.*?\)/g,"")))].join(", ")} 약을 먹어도 되는지 알려 주세요.`;if(!sv.includes(t))sv.push(t)});
+      sessionStorage.setItem(key,JSON.stringify(sv));if(window.__chat&&window.__chat.sync)window.__chat.sync()}catch(e){}
+    box.innerHTML=dxBanner()+`<h2 style="font-size:1rem;margin:.8rem 0 .3rem">병명과 관련된 약 주의 문구 <span class="note">(식약처 허가 문서 원문)</span></h2>`+parts.join("")
+      +`<div class="note">병명과 약의 주의 문구를 글자로 찾아 그대로 보여 드려요. 찾은 문구만 보여 드려요. 없다고 안전하다는 뜻은 아니에요. 먹어도 되는지 판단하지 않아요. 구체적인 내용은 약사에게 확인해 주세요.</div>`;
+  }catch(e){box.innerHTML=""}
 }
+const NOT_ME=`<div class="sent em notme"><b>다른 사람의 처방전·복약설명서·진단서로 보여요.</b><div class="note">이 서비스는 로그인한 회원 본인의 서류만 안내해요. 이 서류는 서비스 대상이 아니라서 안내서에 쓰지 않아요. 본인 서류인데 이 안내가 나왔다면 약사에게 문의해 주세요.</div></div>`;
+const memberVerdict=async id=>(await j(API+`/documents/${id}/member-check`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
+let SESS={doc:null,list:[]};
+async function switchTo(u){  // 본인이 고른 서류로 새 안내서를 시작한다
+  DOC=u.document_id;EXTRA=[];DXS=[];SESS={doc:DOC,list:[]};
+  ["#gd","#sch","#chat"].forEach(x=>$(x)&&$(x).classList.add("hide"));
+  $("#done").classList.remove("hide");$("#showGuide").classList.add("hide");
+  document.querySelectorAll("main>h1,main>p.note").forEach(x=>x.classList.remove("hide"));
+  await load();window.scrollTo(0,0)}
 function openMoreDoc(g){
+  if(SESS.doc!==DOC)SESS={doc:DOC,list:[{id:DOC,role:(g.items||[]).length?"RX":"DX"}]};
   const box=$("#docMore");
-  box.innerHTML=`<label>문서 종류 <select id="d2t"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진료기록 PDF(처방조제정보)</option></select></label>
+  box.innerHTML=`<label>문서 종류 <select id="d2t"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진단서·진료내역 (사진 또는 PDF)</option></select></label>
     <input type="file" id="d2f" accept="image/*,application/pdf">
     <label><input type="checkbox" id="d2c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
     <label><input type="checkbox" id="d2c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
@@ -285,20 +341,32 @@ function openMoreDoc(g){
   $("#d2go").onclick=async()=>{
     const m=t=>$("#d2m").textContent=t;
     try{
-      $("#d2go").disabled=true;m("올리는 중…");
-      const f=new FormData();f.append("file",$("#d2f").files[0]);f.append("doc_type",$("#d2t").value);
+      $("#d2go").disabled=true;$("#d2res").innerHTML="";m("올리는 중…");
+      const f=new FormData();f.append("file",$("#d2f").files[0]);f.append("doc_type",dtype($("#d2t").value,$("#d2f").files[0]));
       f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
       const u=await j(API+"/documents",{method:"POST",body:f});
       m("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
       const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
       const d=await j(API+`/documents/${u.document_id}/items`);
-      const who=(await j(API+`/documents/${DOC}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
+      if(await memberVerdict(u.document_id)==="DIFFERENT"){m("");$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      const uRole=(d.items||[]).length?"RX":((d.diagnoses||[]).length?"DX":"NONE");
+      const vs_=async id=>(await j(API+`/documents/${id}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
+      const L=SESS.list;let who=await vs_(DOC);
+      if(uRole==="DX"){const a=L.find(x=>x.role==="RX");if(a&&a.id!==DOC)who=await vs_(a.id)}  // 진단서는 약 서류(처방전·복약설명서)에 맞춘다
       m("");$("#d2go").textContent="읽기 완료 ↓ 아래를 확인해 주세요";
-      if(who==="DIFFERENT"){$("#d2res").innerHTML=`<div class="sent em"><b>처음 서류와 다른 사람의 서류로 보여요.</b><div class="note">생년월일이 달라서 합치지 않았어요. 같은 사람의 서류인지 다시 확인해 주세요.</div></div>`;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
-      const note={SAME:"이름과 생년월일이 처음 서류와 같아서 같은 사람의 서류로 확인했어요.",LIKELY:"생년월일이 처음 서류와 같아요. 이름은 확인하지 못했어요.",UNKNOWN:"이 서류에서는 이름·생년월일을 읽지 못해 같은 사람인지 확인할 수 없어요."}[who]||"";
+      const back=()=>{$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작"};
+      if(who==="DIFFERENT"&&uRole==="DX"){$("#d2res").innerHTML=`<div class="sent em"><b>약 서류(처방전·복약설명서)에 적힌 분과 다른 사람의 진단서로 보여요.</b><div class="note">합치지 않았어요. 같은 사람의 진단서인지 다시 확인해 주세요.</div></div>`;back();return}
+      if(who==="DIFFERENT"){  // 약 서류끼리(또는 먼저 올린 진단서와) 사람이 다르다 → 본인에게 어느 서류로 할지 묻는다
+        const dx=L.find(x=>x.role==="DX"&&x.id!==DOC);const dxv=dx?await vs_(dx.id):null;
+        const why=(dxv==="SAME"||dxv==="LIKELY")?"올린 진단서와 같은 사람은 이번에 올린 서류예요.":(L.find(x=>x.role==="RX")?"처음 서류와 이번에 올린 서류의 사람이 달라요.":"먼저 올린 진단서와 이번 서류의 사람이 달라요.");
+        $("#d2res").innerHTML=`<div class="sent em"><b>사람이 다른 서류예요.</b><div class="note">${esc(why)} 어느 분의 서류로 안내서를 만들까요? 한 안내서에는 한 분의 서류만 담아요.</div><button class="btn" id="d2new">이번에 올린 서류로 새로 시작</button> <button class="btn" id="d2keep">처음 서류로 계속 (이번 서류는 합치지 않아요)</button></div>`;
+        $("#d2keep").onclick=()=>{$("#d2res").innerHTML=`<div class="note">이번 서류는 합치지 않았어요.</div>`;back()};
+        $("#d2new").onclick=async()=>{await switchTo(u)};return}
+      L.push({id:u.document_id,role:uRole});
+      const note={SAME:"이름과 생년월일이 기준 서류와 같아서 같은 사람의 서류로 확인했어요.",LIKELY:"생년월일이 기준 서류와 같아요. 이름은 확인하지 못했어요.",UNKNOWN:"이 서류에서는 이름·생년월일을 읽지 못해 같은 사람인지 확인할 수 없어요."}[who]||"";
       const show=()=>showMerge(g,u,st,d,note);
       if(who==="UNKNOWN"){
-        $("#d2res").innerHTML=`<div class="note">${esc(note)}</div><label><input type="checkbox" id="d2same"> 이 서류는 처음 서류와 같은 사람의 서류예요</label><button class="btn" id="d2ok" disabled>확인하고 보기</button><div class="note">다른 사람의 서류를 합치면 안내가 틀릴 수 있어요.</div>`;
+        $("#d2res").innerHTML=`<div class="note">${esc(note)}</div><label><input type="checkbox" id="d2same"> 이 서류는 기준 서류와 같은 사람의 서류예요</label><button class="btn" id="d2ok" disabled>확인하고 보기</button><div class="note">다른 사람의 서류를 합치면 안내가 틀릴 수 있어요.</div>`;
         $("#d2same").onchange=()=>{$("#d2ok").disabled=!$("#d2same").checked};$("#d2ok").onclick=show;
       }else show();
     }catch(e){m(e.message);$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작"}
@@ -353,16 +421,17 @@ async function openGuide(){try{
       <div id="extraChips">${EXTRA.map((x,i)=>`<span class="tag">${esc(x.item_name)} <a href="#" class="rmx" data-i="${i}" title="빼기">✕</a></span>`).join("")}</div>
       <input class="q" id="extraQ" placeholder="약 이름 (예: 타이레놀)" style="width:100%;box-sizing:border-box"><div id="extraRes"></div></div>`;
   const docBox=`<div class="card" id="docBox"><b>서류가 더 있나요?</b><div class="note">진단서·약봉투가 더 있으면 한 장씩 올려 약을 합쳐서 안내해요. 같은 약이 이미 있으면 하나로 합치지 않고 중복 처방인지 확인하도록 표시해요.</div><div id="docMore"><button class="btn sub" id="docOpen">서류 한 장 더 올리기</button></div></div>`;
-  const dxBox=`<div class="card" id="dxBox" style="display:none"><b>서류에 적힌 병명</b><div id="dxBody"></div><div id="dxNotes"></div></div>`;
+  const dxBox=`<div class="card" id="dxBox" style="display:none"><b>서류에 적힌 병명</b><div id="dxBody"></div><div id="dxMatch"></div><div id="dxNotes"></div></div>`;
   const ask1=OTHER?`<div class="note">${OTHER==="yes"?(EXTRA.length?`다른 약 ${EXTRA.length}개를 넣어서 안내서를 만들었어요.`:"다른 약·영양제가 있다고 답하셨어요. 아래에서 약을 추가하면 안내서에 함께 넣어요."):OTHER==="no"?"다른 약·영양제가 없다고 답하셨어요.":"다음에 답하기로 하셨어요."}</div>${OTHER==="yes"?extraBox:""}`
     :`<div class="card"><b>${esc(q.text)}</b><div class="note">${esc(q.note)}</div>${q.choices.map(c=>`<button class="btn sub oth" data-v="${c.value}">${esc(c.label)}</button>`).join("")}</div>`;
   const dupg=(g.dup_groups||[]).map(d=>`<div class="sent lvdup"><span class="tag plain">같은 성분·효능군</span> <b>${esc(d.drugs.join(" + "))}</b><div>${esc(d.text)}</div><div class="note">출처: ${esc(d.source)}. 겹쳐 먹는 건 아닌지 약사에게 확인하세요.</div></div>`).join("");
   const pairs=g.pairs.length?g.pairs.map(p=>`<div class="sent lvban"><span class="tag red">함께 복용 금기</span> <b>${esc(p.drug_a)} + ${esc(p.drug_b)}</b>${p.text?'<div>'+esc(p.text)+"</div>":""}${p.remark?'<div class="note">'+esc(p.remark)+"</div>":""}${refs(p.ref)}</div>`).join("")
     :`<div class="note">${esc(g.pairs_note||"")}</div>`;
+  const dxSlot=it=>`<div class="dxItem" data-n="${esc(it.item_name)}"></div>`;
   const items=g.items.map(it=>{
-    if(!it.dur_items.length)return `<div class="note"><b>${esc(it.item_name)}</b>: ${esc(it.dur_note||"")}</div>`;
+    if(!it.dur_items.length)return `<div class="note"><b>${esc(it.item_name)}</b>: ${esc(it.dur_note||"")}</div>${dxSlot(it)}`;
     const full=it.dur_items.filter(d=>d.text||d.remark),bare=it.dur_items.filter(d=>!d.text&&!d.remark);
-    return `<div class="sent em"><b>${esc(it.item_name)}</b>${full.map(d=>`<div><span class="tag orange">${esc(d.label)}</span>${d.text?" "+esc(d.text):""}${d.remark?'<div class="note">'+esc(d.remark)+"</div>":""}${refs(d.ref)}</div>`).join("")}${bare.length?`<div>${bare.map(d=>`<span class="tag orange">${esc(d.label)}</span>${refs(d.ref)}`).join(" ")}<div class="note">${esc(it.dur_no_text_note||"")}</div></div>`:""}</div>`}).join("");
+    return `<div class="sent em"><b>${esc(it.item_name)}</b>${full.map(d=>`<div${d.muted?' class="dmuted"':""}><span class="tag orange">${esc(d.label)}</span>${d.text?" "+esc(d.text):""}${d.muted?' <span class="note">(남성 회원이라 참고용으로 회색 표시)</span>':""}${d.remark?'<div class="note">'+esc(d.remark)+"</div>":""}${refs(d.ref)}</div>`).join("")}${bare.length?`<div>${bare.map(d=>`<span class="tag orange">${esc(d.label)}</span>${refs(d.ref)}`).join(" ")}<div class="note">${esc(it.dur_no_text_note||"")}</div></div>`:""}</div>${dxSlot(it)}`}).join("");
   const skipped=g.skipped.map(s=>`<div class="note"><b>${esc(s.drug_name)}</b>: ${esc(s.reason)}</div>`).join("");
   const tabs=g.items.map((it,i)=>`<button class="btn sub tab${i?"":" on"}" data-i="${i}">${esc(it.item_name)}${it.added?` (${esc(((EXTRA.find(x=>x.item_seq===it.item_seq)||{}).src)||"직접 추가")})`:""}</button>`).join("");
   const panes=g.items.map((it,i)=>`<div class="pane${i?" hide":""}" data-i="${i}"><div class="note">${esc(it.entp_name||"")} · 올리신 이름: ${esc(it.drug_name)}</div>${it.ingredient_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:""}${permitHtml(it)}</div>`).join("");
@@ -421,17 +490,17 @@ async function openSchedule(){try{
   const t=r.table;const fmt=d=>d?`${+d.slice(5,7)}/${+d.slice(8,10)}`:"";
   let saved={};try{saved=JSON.parse(localStorage.getItem("sch_"+DOC)||"{}")}catch(e){}
   const tm=c=>saved[c.key]||c.example_time||"";
-  const rn=r.risk_names||{ban:[],dup:[]},risk=(rn.ban||[]).length>0||(rn.dup||[]).length>0;
+  const rn=r.risk_names||{ban:[],dup:[]},risk=(rn.ban||[]).length>0||(rn.dup||[]).length>0;restoreDxf();const dxN=dxNames(),dxr=dxN.length>0;
   const G=window.__g||{},aprN=aprItems(G).map(it=>it.item_name.replace(/\([^)]*\)/g,"").trim()),hasApr=aprN.length>0;
-  const rkOf=n=>(rn.ban||[]).some(m=>n.includes(m)||m.includes(n))?"b":(rn.dup||[]).some(m=>n.includes(m)||m.includes(n))?"d":aprN.some(m=>n.includes(m)||m.includes(n))?"a":"";
-  const cell=c=>c.length?c.map(x=>{const k=rkOf(x.drug_name)||(x.warn?"b":"");return `<div class="sent${k==="b"?" lvban":k==="d"?" lvdup":k==="a"?" lvapr":""}"><b>${esc(x.drug_name)}</b> ${x.dose_label?(/^[\d.]+$/.test(x.dose_label)?esc(x.dose_label)+" <span class='note'>(단위 표시 없음)</span>":esc(x.dose_label)):""}${k==="b"?' <span class="rk b">⚠ 먹기 전 약사·병원 확인</span>':k==="d"?' <span class="rk d">※ 겹침 확인</span>':k==="a"?' <span class="rk a">◆ 승인 절차 확인</span>':""}${x.notes.map(n=>`<sup>${n}</sup>`).join("")}</div>`}).join(""):"<span class='note'>-</span>";
+  const rkOf=n=>(rn.ban||[]).some(m=>n.includes(m)||m.includes(n))?"b":(rn.dup||[]).some(m=>n.includes(m)||m.includes(n))?"d":aprN.some(m=>n.includes(m)||m.includes(n))?"a":dxN.some(m=>n.includes(m)||m.includes(n))?"x":"";
+  const cell=c=>c.length?c.map(x=>{const k=rkOf(x.drug_name)||(x.warn?"b":"");return `<div class="sent${k==="b"?" lvban":k==="d"?" lvdup":k==="a"?" lvapr":k==="x"?" lvdx":""}"><b>${esc(x.drug_name)}</b> ${x.dose_label?(/^[\d.]+$/.test(x.dose_label)?esc(x.dose_label)+" <span class='note'>(단위 표시 없음)</span>":esc(x.dose_label)):""}${k==="b"?' <span class="rk b">⚠ 먹기 전 약사·병원 확인</span>':k==="d"?' <span class="rk d">※ 겹침 확인</span>':k==="a"?' <span class="rk a">◆ 승인 절차 확인</span>':k==="x"?' <span class="rk x">◈ 병명 확인·복약지도</span>':""}${k&&k!=="x"&&dxN.some(m=>x.drug_name.includes(m)||m.includes(x.drug_name))?' <span class="rk x">◈ 병명 확인·복약지도</span>':""}${x.notes.map(n=>`<sup>${n}</sup>`).join("")}</div>`}).join(""):"<span class='note'>-</span>";
   const rowHead=w=>{const d=w.day_from===w.day_to?`${w.day_from}일차`:`${w.day_from}~${w.day_to}일차`;
     const dt=w.date_from?(w.day_from===w.day_to?fmt(w.date_from):`${fmt(w.date_from)}~${fmt(w.date_to)}`):"";return `<b>${d}</b><div class="note">${dt}</div>`};
   const tbl=t.columns.length?`<div style="overflow-x:auto"><table class="sch"><thead><tr><th>날짜</th>${t.columns.map(c=>`<th>${esc(c.label)}${c.example_time?`<br><input type="time" class="tm" data-k="${c.key}" value="${tm(c)}"><div class="note">예시·바꿀 수 있어요</div>`:""}</th>`).join("")}</tr></thead>
     <tbody>${t.rows.map(w=>`<tr><td>${rowHead(w)}</td>${t.columns.map(c=>`<td>${cell(w.cells[c.key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<div class="card">표에 넣을 약이 없어요.</div>';
   const fnotes=t.footnotes.length?`<div class="card"><h2>주석</h2>${t.footnotes.map(f=>`<div class="sent"><sup>${f.n}</sup> ${f.kind==="PAIR"?"⚠ 함께 먹는 약 · ":f.kind==="MEAL"?"식사 기준 · ":""}<b>${esc(f.drug)}</b> ${esc(f.text)}${f.source?`<div class="note">출처: ${esc(f.source)}</div>`:""}</div>`).join("")}</div>`:"";
   $("#sch").innerHTML=`<div class="row"><button class="btn sub" id="backGd">← 안내서로</button></div>
-    <h1>복약 시간표</h1>${(rn.ban||[]).length?`<div class="sent lvban prio">⚠ 함께 복용하는 것이 금기된 약 처방으로 보여요. 투약 전 약사와 병원에 먼저 문의를 꼭 하셔야 해요.</div>`:""}${(rn.dup||[]).length?`<div class="sent lvdup prio">※ 같은 성분의 약을 중복 투약하는 것인지 먼저 문의하고 복용하세요.</div>`:""}${hasApr?`<div class="sent lvapr prio">${APR_MSG}</div>`:""}<p class="note">${esc(r.note)}</p>${(r.merge_notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join("")}<p class="note">${t.start_date?`처방일(${esc(t.start_date)})부터 계산했어요.`:esc(t.start_note)} ${esc(t.time_note)}</p>
+    <h1>복약 시간표</h1>${dxBanner()}${(rn.ban||[]).length?`<div class="sent lvban prio">⚠ 함께 복용하는 것이 금기된 약 처방으로 보여요. 투약 전 약사와 병원에 먼저 문의를 꼭 하셔야 해요.</div>`:""}${(rn.dup||[]).length?`<div class="sent lvdup prio">※ 같은 성분의 약을 중복 투약하는 것인지 먼저 문의하고 복용하세요.</div>`:""}${hasApr?`<div class="sent lvapr prio">${APR_MSG}</div>`:""}<p class="note">${esc(r.note)}</p>${(r.merge_notes||[]).map(n=>`<p class="note">${esc(n)}</p>`).join("")}<p class="note">${t.start_date?`처방일(${esc(t.start_date)})부터 계산했어요.`:esc(t.start_note)} ${esc(t.time_note)}</p>
     ${r.empty?'<div class="card">시간표에 넣을 약이 없어요.</div>':tbl}
     ${t.pair_note&&!(r.ban_notes||[]).length?`<p class="note">${esc(t.pair_note)}</p>`:""}
     ${hasApr?`<div class="card"><h2>승인 절차 확인이 필요한 약</h2>${aprItems(G).map(it=>`<div class="sent lvapr"><span class="tag apr">${it.anticancer?"항암제":it.rare?"희귀의약품":"승인·중증질환"}</span> <b>${esc(it.item_name)}</b><div class="note">${esc(it.anticancer?G.anticancer_note:it.rare?G.rare_note:((G.approval_notes||[]).find(n=>n.drugs.includes(it.item_name))||{}).text||"건강보험 승인·적용 기준이 따로 있을 수 있어요. 의사·약사에게 확인하세요.")}</div></div>`).join("")}</div>`:""}
@@ -440,7 +509,7 @@ async function openSchedule(){try{
     ${(r.added_items||[]).length?`<div class="card"><h2>직접 추가했거나 시간을 정하지 못한 약</h2><p class="note">처방에서 복용 방법을 찾지 못해 시간표 칸에는 넣지 않았어요. 식약처 허가 문서의 용법 원문을 보여 드려요. 정확한 시간은 약사에게 확인하세요.</p>${r.added_items.map(a=>{const k=rkOf(a.item_name);return `<div class="sent${k==="b"?" lvban":k==="d"?" lvdup":k==="a"?" lvapr":""}"><b>${esc(a.item_name)}</b>${k==="b"?' <span class="rk b">⚠ 먹기 전 약사·병원 확인</span>':k==="d"?' <span class="rk d">※ 겹침 확인</span>':k==="a"?' <span class="rk a">◆ 승인 절차 확인</span>':""}${a.usage.length?a.usage.map(u=>`<div class="note">${esc(u)}</div>`).join(""):'<div class="note">허가 문서에서 용법을 찾지 못했어요. 약사에게 확인하세요.</div>'}</div>`}).join("")}</div>`:""}${fnotes}
     ${t.columns.length?`<div class="card"><h2>알림 받기</h2>${risk?`<div class="sent lvban prio">⚠ 알림은 복용 시각만 알려 줘요. 함께 먹으면 안 되는 약·겹치는 약은 먹기 전에 약사·병원에 먼저 확인하세요.</div><label class="note" style="display:block;margin:6px 0"><input type="checkbox" id="rkOk"> 약사·병원에 확인했거나 확인하기로 했어요</label>`:""}<p class="note">위 표의 시각(바꾼 시각이 있으면 그 시각)으로 캘린더 알림 파일을 만들어요. 파일을 열면 휴대폰·컴퓨터 캘린더에 매일 알림이 등록돼요. 알림에는 약 이름이 들어가지 않고 ${risk?"\"복약 전 약사·병원 확인이 필요한 약이 있어요\"":"\"복약 시각이에요\""}만 표시돼요. 파일은 서버에 저장되지 않고 내 기기로만 내려받아요. 캘린더에 넣으면 그 캘린더의 동기화 설정을 따라요. 표의 시각은 예시이니, 처방 안내와 다르면 시각을 먼저 바꿔 주세요.</p><button class="btn" id="dlIcs"${risk?" disabled":""}>알림 파일(.ics) 받기</button> <button class="btn sub" id="onNt"${risk?" disabled":""}>이 화면에서 알림 켜기</button> <button class="btn sub" id="tstNt"${risk?" disabled":""}>10초 뒤 테스트 알림</button><p class="note" id="ntMsg">화면에서 켜는 알림은 이 화면(브라우저)이 열려 있을 때만 와요. 앱을 닫아도 오는 알림은 이후에 추가할 예정이에요.</p></div>`:""}
     ${r.unscheduled.length?`<div class="card warn"><h2>칸에 나누지 못한 약</h2>${r.unscheduled.map(u=>`<div class="sent"><b>${esc(u.drug_name)}</b><div class="note">${esc(u.reason)}</div></div>`).join("")}</div>`:""}`;
-  const RMSG=risk?"복약 전 약사·병원 확인이 필요한 약이 있어요":"복약 시각이에요";
+  const RMSG=(risk||dxr)?"복약 전 약사·병원 확인이 필요한 약이 있어요":"복약 시각이에요";
   {const ok=$("#rkOk");if(ok)ok.onchange=()=>{["#dlIcs","#onNt","#tstNt"].forEach(i=>{const e=$(i);if(e)e.disabled=!ok.checked})}}
   const dl=$("#dlIcs");if(dl)dl.onclick=()=>{
     const pad=n=>String(n).padStart(2,"0"),today=new Date();today.setHours(0,0,0,0);
@@ -452,7 +521,7 @@ async function openSchedule(){try{
       const tv=(saved[c.key]||c.example_time).split(":");const d=new Date(base);d.setDate(d.getDate()+w.day_from-1);
       const ds=`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${tv[0]}${tv[1]}00`;
       out.push("BEGIN:VEVENT",`UID:ansim-${DOC}-${k++}@ansim`,`DTSTAMP:${stamp}`,`DTSTART;TZID=Asia/Seoul:${ds}`,`DURATION:PT10M`,
-        `RRULE:FREQ=DAILY;COUNT=${w.day_to-w.day_from+1}`,`SUMMARY:${RMSG}`,`DESCRIPTION:${risk?"함께 먹으면 안 되거나 겹치는 약이 있어요. 먹기 전에 약사·병원에 먼저 확인하세요.":"안심약국 복약 시간표를 확인하세요. 정확한 복용은 처방 안내를 따르세요."}`,
+        `RRULE:FREQ=DAILY;COUNT=${w.day_to-w.day_from+1}`,`SUMMARY:${RMSG}`,`DESCRIPTION:${risk?"함께 먹으면 안 되거나 겹치는 약이 있어요. 먹기 전에 약사·병원에 먼저 확인하세요.":dxr?"병명과 관련된 주의 문구가 있는 약이 있어요. 복약지도를 받고 드세요.":"안심약국 복약 시간표를 확인하세요. 정확한 복용은 처방 안내를 따르세요."}`,
         "BEGIN:VALARM","ACTION:DISPLAY",`DESCRIPTION:${RMSG}`,"TRIGGER:PT0M","END:VALARM","END:VEVENT")}));
     out.push("END:VCALENDAR");const b=new Blob([out.join("\r\n")],{type:"text/calendar"});const a=document.createElement("a");
     a.href=URL.createObjectURL(b);a.download="안심약국_복약알림.ics";a.click();
@@ -500,9 +569,9 @@ async function openChat(){try{
     const pri=((window.__vq&&window.__vq.qs)||[]).filter(x=>PF[x.level]).map(x=>({k:x.level,t:PF[x.level]+x.question}));
     const hasB=pri.some(x=>x.k==="BAN"),hasD=pri.some(x=>x.k==="DUP"),hasA=pri.some(x=>x.k==="APR");
     const rest=myQs.filter(q=>!(hasB&&q.startsWith("⚠ ")&&q.includes("금기 조합"))&&!(hasD&&q.startsWith("※ "))&&!(hasA&&q.startsWith("◆ ")));
-    const emg=rest.filter(q=>q.startsWith("⚠ ")),dup=rest.filter(q=>q.startsWith("※ ")),apr=rest.filter(q=>q.startsWith("◆ ")),oth=rest.filter(q=>!/^[⚠※◆] /.test(q));
-    return [...emg,...pri.filter(x=>x.k==="BAN").map(x=>x.t),...pri.filter(x=>x.k==="DUP").map(x=>x.t),...dup,...pri.filter(x=>x.k==="APR").map(x=>x.t),...apr,...oth]};
-  const mqCls=q=>q.startsWith("⚠ 「")?"sent lvem":q.startsWith("⚠ ")?"sent lvban":q.startsWith("※ ")?"sent lvdup":q.startsWith("◆ ")?"sent lvapr":"sent";
+    const emg=rest.filter(q=>q.startsWith("⚠ ")),dup=rest.filter(q=>q.startsWith("※ ")),apr=rest.filter(q=>q.startsWith("◆ ")),dx=rest.filter(q=>q.startsWith("◈ ")),oth=rest.filter(q=>!/^[⚠※◆◈] /.test(q));
+    return [...emg,...pri.filter(x=>x.k==="BAN").map(x=>x.t),...pri.filter(x=>x.k==="DUP").map(x=>x.t),...dup,...dx,...pri.filter(x=>x.k==="APR").map(x=>x.t),...apr,...oth]};
+  const mqCls=q=>q.startsWith("⚠ 「")?"sent lvem":q.startsWith("⚠ ")?"sent lvban":q.startsWith("※ ")?"sent lvdup":q.startsWith("◆ ")?"sent lvapr":q.startsWith("◈ ")?"sent lvdx":"sent";
   const showMyQs=()=>{const box=$("#myQs"),L=mqList();if(!L.length){box.innerHTML="";return}
     box.innerHTML=`<div class="card mq"><h2>📝 병원·약국에 물어볼 질문 모음 (${L.length}개)</h2><div class="note">직접 물어본 질문 중 공식 자료에서 확인하지 못했거나 답할 수 없는 것과, 방문 전 질문을 모았어요. 답은 의사·약사에게 들으세요.</div><div class="mqlist">${L.map(q=>`<div class="${mqCls(q)}" style="font-weight:${q.startsWith("⚠ ")?700:/^[※◆] /.test(q)?600:400}">${/^[⚠※◆] /.test(q)?"":"· "}${esc(q)}</div>`).join("")}</div><button class="btn sub cp">복사</button></div>`;
     wire(box)};
@@ -512,7 +581,7 @@ async function openChat(){try{
     if(oldPrev||tx)prevBlock=`<details class="card"><summary><b>이전 상담 내용 (약을 추가하기 전)</b></summary>${oldPrev}${tx}</details>`}}catch(e){}
   window.__chat={doc:DOC,sig,sync:()=>{try{const sv=JSON.parse(sessionStorage.getItem(mqKey)||"[]");if(Array.isArray(sv))sv.forEach(x=>{if(typeof x==="string"&&!myQs.includes(x))myQs.push(x)})}catch(e){}showMyQs()}};
   $("#chat").innerHTML=`<div class="row"><button class="btn sub" id="backGd2">← 안내서로</button></div>
-    <h1>복약 상담</h1>
+    <h1>복약 상담</h1>${dxBanner()}
     ${(window.__grisk&&window.__grisk.ban)?`<div class="sent lvban prio">⚠ 함께 복용하는 것이 금기된 약 처방으로 보여요. 투약 전 약사와 병원에 먼저 문의를 꼭 하셔야 해요.</div>`:""}${(window.__grisk&&window.__grisk.dup)?`<div class="sent lvdup prio">※ 같은 성분의 약을 중복 투약하는 것인지 먼저 문의하고 복용하세요.</div>`:""}${(window.__grisk&&window.__grisk.apr)?`<div class="sent lvapr prio">${APR_MSG}</div>`:""}
     <div class="card"><h2>상담 기준</h2><div class="note">올려 주신 처방의 약${EXTRA.length?"과 직접 추가한 약":""}만 살펴보고, 식약처 공식 자료의 원문으로 답해요. 버튼으로 물어봐 주세요.</div>
       ${c.context.items.map(i=>`<div class="sent">· ${esc(i.name)}${EXTRA.some(x=>x.item_seq===i.item_seq)?` <span class="tag orange">${esc((EXTRA.find(x=>x.item_seq===i.item_seq)||{}).src||"직접 추가")}</span>`:""}</div>`).join("")}${OTHER==="yes"||EXTRA.length?`<div class="note">직접 추가한 약: ${EXTRA.length?EXTRA.length+"개 포함":"없음 (안내서에서 '다른 약이 있어요'로 추가할 수 있어요)"}</div>`:""}${c.skipped_note?`<div class="sent" style="border-left-color:var(--warn,#e8895e)">⚠ ${esc(c.skipped_note)}</div>`:""}</div>

@@ -155,7 +155,7 @@ _NAME_VAL = re.compile(r"^[\s:：|/]*([가-힣]{2,4})(?![가-힣*])")
 _BIRTH_LABEL = re.compile(r"생년\s*월일")
 _DATE_VAL = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)")
 _RRN_VAL = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})\s*-\s*[1-8]")
-_NAME_STOP = {"환자", "성명", "이름", "보험", "건강", "의사", "약사"}
+_NAME_STOP = {"환자", "성명", "이름", "보험", "건강", "의사", "약사", "생년월일", "진단일", "병명", "상병코드", "의료기관", "담당의", "성별", "주소", "환자성명", "처방전", "진단서", "복약설명서", "진료기록", "조제약", "약국", "의원", "병원"}
 
 
 def _hmac(secret: str, kind: str, value: str) -> str:
@@ -174,17 +174,25 @@ def identity_fp(lines: list[str], secret: str) -> dict:
             if m:
                 birth = m.group(1) + m.group(2) + m.group(3)
             elif _BIRTH_LABEL.search(line):
+                # 글자 읽기 순서가 달라 값이 라벨 앞 줄에 올 수도 있다: 앞뒤 줄의 날짜 중 생년월일답게(연도 2015 이하) 보이는 것을 고른다
                 tail = line[_BIRTH_LABEL.search(line).end():] + " " + (lines[i + 1] if i + 1 < len(lines) else "")
-                d = _DATE_VAL.search(tail)
+                cands = list(_DATE_VAL.finditer(tail)) + (list(_DATE_VAL.finditer(lines[i - 1])) if i > 0 else [])
+                d = next((c for c in cands if int(c.group(1)) <= 2015), None) or (cands[0] if cands else None)
                 if d:
                     birth = d.group(1)[2:] + d.group(2).zfill(2) + d.group(3).zfill(2)
         if name is None:
             m = _NAME_LABEL.search(line)
             if m:
-                v = _NAME_VAL.match(line[m.end():]) or (_NAME_VAL.match(lines[i + 1]) if i + 1 < len(lines) else None)
-                if v and v.group(1) not in _NAME_STOP:
-                    name = v.group(1)
-    return {"b": _hmac(secret, "b", birth) if birth else None, "n": _hmac(secret, "n", name) if name else None}
+                if "*" in line[m.end():]:
+                    continue  # 이름이 별표로 가려진 서류는 앞뒤 줄에서 억지로 찾지 않는다
+                opts = [line[m.end():]] + ([lines[i + 1]] if i + 1 < len(lines) else []) + ([lines[i - 1]] if i > 0 else [])
+                for o in opts:  # 같은 줄 → 다음 줄 → 앞 줄(값이 라벨 앞에 읽힌 경우) 순서로 찾는다
+                    v = _NAME_VAL.match(o)
+                    if v and v.group(1) not in _NAME_STOP:
+                        name = v.group(1)
+                        break
+    return {"b": _hmac(secret, "b", birth) if birth else None, "n": _hmac(secret, "n", name) if name else None,
+            "y": _hmac(secret, "y", birth[:2]) if birth else None}  # y: 출생 연도 뒤 두 자리(회원 정보와 비교용)
 
 
 def same_person(a: dict | None, b: dict | None) -> str:
@@ -195,5 +203,28 @@ def same_person(a: dict | None, b: dict | None) -> str:
             return "DIFFERENT"
         if a.get("n") and b.get("n"):
             return "SAME" if a["n"] == b["n"] else "UNKNOWN"  # 이름만 다르면 글자 읽기 오류일 수 있어 사용자 확인으로 넘긴다
+        return "LIKELY"
+    return "UNKNOWN"
+
+
+def member_fp(birth_year: int | None, name: str | None, secret: str) -> dict:
+    """회원 정보(출생 연도·이름)로 서류 지문과 비교할 해시를 만든다."""
+    return {"y": _hmac(secret, "y", f"{birth_year % 100:02d}") if birth_year else None,
+            "n": _hmac(secret, "n", name.strip()) if name and name.strip() else None}
+
+
+def member_match(me: dict | None, doc: dict | None) -> str:
+    """회원 본인과 서류 비교. 출생 연도가 다르면 DIFFERENT, 연도가 같고 이름도 같으면 SAME, 이름을 못 읽었으면 LIKELY, 나머지는 UNKNOWN(본인 확인)."""
+    me, doc = me or {}, doc or {}
+    if me.get("y") and doc.get("y"):
+        if me["y"] != doc["y"]:
+            # 이름이 같은데 연도만 다르면 사진 글자 읽기 오류일 수 있어 '다른 사람'으로 막지 않고 본인 확인으로 넘긴다
+            if me.get("n") and doc.get("n") and me["n"] == doc["n"]:
+                return "UNKNOWN"
+            return "DIFFERENT"
+        if me.get("n") and doc.get("n"):
+            return "SAME" if me["n"] == doc["n"] else "UNKNOWN"
+        return "LIKELY"
+    if me.get("n") and doc.get("n") and me["n"] == doc["n"]:
         return "LIKELY"
     return "UNKNOWN"

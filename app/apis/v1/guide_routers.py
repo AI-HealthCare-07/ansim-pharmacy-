@@ -134,7 +134,20 @@ async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seq
     seqs = [i["item_seq"] for i in items]
     if len(seqs) >= 2:
         pairs = await conn.execute_query_dict(SQL_PAIRS, [seqs])
-    return {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None, (await load_dups(conn, seqs)) + [{"kind": "SAMEDRUG", "seqs": [q], "label": None} for q in same_rx])}
+    out = {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None, (await load_dups(conn, seqs)) + [{"kind": "SAMEDRUG", "seqs": [q], "label": None} for q in same_rx])}
+    # 회원 성별이 남성(M)으로 등록돼 있으면 임부 금기 항목은 지우지 않고 회색(muted)으로 표시한다. 성별이 비어 있거나 여성이면 그대로 둔다.
+    try:
+        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+        sex = (u[0]["gender"] if u else None)
+    except Exception:  # noqa: BLE001
+        sex = None
+    out["member_sex"] = sex
+    if str(sex or "").upper() in ("M", "MALE"):
+        for it in out.get("items", []):
+            for d in it.get("dur_items", []):
+                if d.get("type") in ("임부금기", "PREGNANCY"):
+                    d["muted"] = True
+    return out
 
 
 @guide_router.get("/{document_id}/guide")
@@ -186,6 +199,12 @@ async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
     rows = list(rows)
     have = {r["item_seq"] for r in rows}
     rows += [{"item_seq": q, "drug_name": None, "timing_text": None} for q in await _extra_seqs(conn, extra_seqs, have)]
+    try:
+        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+        male = bool(u) and str(u[0]["gender"] or "").upper() in ("M", "MALE")
+    except Exception:  # noqa: BLE001
+        male = False
+    preg = re.compile(r"임부|임신|수유|태아|태자|가임")
     drugs, seen = [], set()
     for r in rows:
         if r["item_seq"] in seen:
@@ -205,16 +224,17 @@ async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
             usage = (usage + " 처방에 적힌 먹는 때: " + timing).strip()
         warn = await conn.execute_query_dict(SQL_WARN, [r["item_seq"]])
         sents = [w["sentence"] for w in warn
-                 if w["warning_type"] in EASY_TYPES and w["sentence"] and not EASY_MARKUP.search(w["sentence"]) and 12 <= len(w["sentence"]) <= 160]
+                 if w["warning_type"] in EASY_TYPES and w["sentence"] and not EASY_MARKUP.search(w["sentence"]) and 12 <= len(w["sentence"]) <= 160
+                 and not (male and preg.search(w["sentence"]))]  # 남성 회원에게는 임부·수유 문구를 쉬운 설명 근거로 쓰지 않는다
         drugs.append({"n": len(drugs) + 1, "item_seq": r["item_seq"], "name": m["item_name"],
                       "efficacy": _clip(efficacy, 400), "usage": _clip(usage, 500), "caution": _clip(" ".join(sents[:6]), 700)})
-    key = (str(document_id), tuple(d["item_seq"] for d in drugs))
+    key = (str(document_id), male, tuple(d["item_seq"] for d in drugs))
     res = _EASY_CACHE.get(key)
     if res is None:
         res = await easy_words.simplify_guide(drugs)
         if res:
             _EASY_CACHE[key] = res
-    easy_words.log.warning("시간: 쉬운 약 설명 %.1f초 (%s/%s개)", time.perf_counter() - t0, len(res or {}), len(drugs))
+    easy_words.log.warning("시간: 쉬운 약 설명 %.1f초 (%s/%s개) 남성=%s", time.perf_counter() - t0, len(res or {}), len(drugs), male)
     if not res:
         return {"available": False, "items": [], "note": "쉬운 설명을 만들지 못했어요. 아래 허가 정보 원문을 확인해 주세요."}
     items = [{"item_seq": d["item_seq"], "item_name": d["name"], **res[d["n"]]} for d in drugs if d["n"] in res]
@@ -347,7 +367,9 @@ async def dx_notes(body: DxNotesBody):
         if not key or key in seen_dx:
             continue
         seen_dx.add(key)
+        from app.services.dx_match import core_terms
         kws = keywords_for(dx)
+        terms_ = core_terms(dx)
         if not kws or not seqs:
             no_rule.append(clean_name(dx) or key)
             continue
@@ -364,7 +386,34 @@ async def dx_notes(body: DxNotesBody):
                 continue
             lst = per.setdefault(r["item_seq"], [])
             if len(lst) < 2 and sent not in [x["text"] for x in lst]:
-                lst.append({"item_name": r["item_name"], "type": r["warning_type"], "text": sent})
+                lst.append({"item_name": r["item_name"], "type": r["warning_type"], "text": sent,
+                            "direct": any(t in sent.replace(" ", "") for t in terms_)})
         out.append({"diagnosis": clean_name(dx), "kcd_code": dx.get("kcd_code"), "keywords": kws,
                     "notes": [n for v in per.values() for n in v]})
     return {"results": out, "no_rule": no_rule}
+
+
+@guide_router.post("/guide/dx-match")
+async def dx_match(body: DxNotesBody):
+    """서류의 병명이 각 약의 허가 효능·효과 원문에 있는지 찾아 그대로 보여 준다(적합 판단 없음, 근거 없으면 약사 확인)."""
+    from app.services.dx_match import core_terms, efficacy_sentences
+    seqs = [q for q in body.item_seqs[:20] if SEQ_RE.match(q or "")]
+    conn = connections.get("default")
+    from app.services.guide_builder import permit_paragraphs
+    meds = await conn.execute_query_dict(
+        "SELECT m.item_seq::text AS item_seq, m.item_name, d.ee_doc_data AS ee, m.efcy_qesitm AS e_efcy FROM medicines m "
+        "LEFT JOIN medicine_permit_detail d ON d.item_seq = m.item_seq::text WHERE m.item_seq::text = ANY($1::text[])", [seqs]) if seqs else []
+    out, seen = [], set()
+    for dx in body.diagnoses[:30]:
+        terms = core_terms(dx)
+        key = dx.get("kcd_code") or "".join(terms)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        rows = []
+        for m in meds:
+            paras = permit_paragraphs(m["ee"], True) or [(m["e_efcy"] or "").strip()]
+            sents = efficacy_sentences("\n".join(paras), terms)
+            rows.append({"item_seq": m["item_seq"], "item_name": m["item_name"], "found": bool(sents), "sentences": sents})
+        out.append({"diagnosis": (dx.get("name") or "").strip(), "kcd_code": dx.get("kcd_code"), "terms": terms, "drugs": rows})
+    return {"results": out}

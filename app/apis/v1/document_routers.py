@@ -164,3 +164,18 @@ async def same_person_check(document_id: _uuid.UUID, other_id: _uuid.UUID):
     if not (ok_a and ok_b):
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     return {"verdict": same_person(a, b)}
+
+
+@document_router.get("/{document_id}/member-check")
+async def member_check(document_id: _uuid.UUID):
+    """서류의 이름·생년월일이 로그인한 회원 본인과 맞는지(SAME/LIKELY/DIFFERENT/UNKNOWN). 해시 지문만 비교한다."""
+    from tortoise import connections
+    from app.core import config
+    from app.services.pii_mask import member_fp, member_match
+    fp, ok = await _repo.get_patient_fp(document_id, DEMO_USER_ID)
+    if not ok:
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    rows = await connections.get("default").execute_query_dict("SELECT name, birth_year FROM users WHERE user_id = $1", [DEMO_USER_ID])
+    if not rows:
+        return {"verdict": "UNKNOWN"}
+    return {"verdict": member_match(member_fp(rows[0]["birth_year"], rows[0]["name"], config.SECRET_KEY), fp)}

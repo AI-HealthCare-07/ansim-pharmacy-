@@ -106,9 +106,8 @@ async def save_upload(
                           "문서 처리 동의와 건강 민감정보 동의를 모두 체크해야 문서를 읽을 수 있어요.")
 
     f = prepare_file(raw)
-    if doc_type == "MEDICAL_RECORD_PDF" and f.mime_type != "application/pdf":
-        raise UploadError(400, "PDF_REQUIRED", "진료기록은 PDF 파일로 올려 주세요.")
-    track = "A_PDF_PARSE" if doc_type == "MEDICAL_RECORD_PDF" else "B_OCR"
+    # 진료기록/진단서도 사진으로 올릴 수 있다: PDF면 표 파싱, 사진이면 OCR 경로
+    track = "A_PDF_PARSE" if (doc_type == "MEDICAL_RECORD_PDF" and f.mime_type == "application/pdf") else "B_OCR"
 
     document_id = uuid.uuid4()
     user_dir = UPLOAD_ROOT / str(user_id)

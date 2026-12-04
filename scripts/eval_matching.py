@@ -20,6 +20,10 @@ from tortoise import Tortoise, connections  # noqa: E402
 from app.core.db.databases import TORTOISE_ORM  # noqa: E402
 
 EVAL = Path("data/synthetic/v2/match_eval.jsonl")
+
+from data_guard import assert_not_protected  # noqa: E402
+
+assert_not_protected(EVAL)  # 테스트용 폴더로 바꿔도 여기서 멈춘다
 AUTO = 0.7
 GAP = 0.15  # 1등과 2등 점수 차이가 이보다 작으면 사람이 확인
 

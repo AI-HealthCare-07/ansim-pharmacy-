@@ -113,9 +113,9 @@ END $$;
 CREATE OR REPLACE FUNCTION fn_norm_drug_name(p text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT lower(
-           replace(replace(replace(replace(
+           replace(replace(replace(replace(replace(
              regexp_replace(regexp_replace(coalesce(p, ''), '\([^)]*\)', '', 'g'), '\s+', '', 'g'),
-           '밀리그램', 'mg'), '마이크로그램', 'mcg'), '밀리리터', 'ml'), '그램', 'g'))
+           '밀리그램', 'mg'), '밀리그람', 'mg'), '마이크로그램', 'mcg'), '밀리리터', 'ml'), '그램', 'g'))
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -364,6 +364,7 @@ CREATE TABLE IF NOT EXISTS documents (
   ocr_avg_confidence  NUMERIC(4,3),               -- DOC-006 품질 판단 (예: < 0.6 재촬영)
   ocr_char_count      INTEGER,                    -- DOC-006 품질 판단 (예: < 20자 재촬영)
   ocr_raw             JSONB,                      -- [{page, line_no, text, bbox:[x1,y1,x2,y2], conf}]
+  patient_fp          JSONB,                      -- 같은 사람 서류 비교용 지문 {b,n}(비밀키 해시만, 원본 값 없음)
   structured_json     JSONB,                      -- DOC-003 Pydantic 검증 통과 결과 원본
   hospital_name       TEXT,                       -- DOC-007 병원·약국명 (LLM 입력 금지, 화면 표시만)
   visit_date          DATE,                       -- 진료일·조제일
@@ -462,6 +463,23 @@ CREATE INDEX IF NOT EXISTS idx_doc_items_review    ON document_items (document_i
 DROP TRIGGER IF EXISTS trg_doc_items_updated_at ON document_items;
 CREATE TRIGGER trg_doc_items_updated_at BEFORE UPDATE ON document_items
   FOR EACH ROW EXECUTE FUNCTION fn_set_updated_at();
+
+-- 상병코드 사전(심평원 상병마스터). 적재: scripts/load_kcd_codes.py
+CREATE TABLE IF NOT EXISTS kcd_codes (
+  sick_cd       TEXT PRIMARY KEY,          -- 상병기호(소수점 없음)
+  name_ko       TEXT NOT NULL,             -- 한글명(코드당 첫 줄)
+  name_en       TEXT,
+  complete_flag TEXT,                      -- 완전코드구분 원본값
+  main_flag     TEXT,                      -- 주상병사용구분 원본값
+  cdd_class     TEXT,                      -- 법정감염병구분(제1~4급)
+  sex_flag      TEXT,                      -- 성별구분 원본값(의미는 원본 설명서로 확인 필요)
+  max_age       SMALLINT,
+  min_age       SMALLINT,
+  oriental_type TEXT,                      -- 양한방구분
+  source_label  TEXT NOT NULL,             -- 출처 파일명
+  loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE kcd_codes IS '심평원 상병마스터 기반 상병코드 사전. 코드 검증과 이름 표시용이며 진단 근거가 아니다.';
 
 -- DOC-004/005 오타 사전 (사용자 수정값은 후보로만 쌓고, 사람이 승인해야 반영)
 CREATE TABLE IF NOT EXISTS ocr_typo_dictionary (
@@ -867,6 +885,7 @@ $$;
 --     SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM v_item_ingredients i
 --              WHERE r.ingr_code_a IN (i.main_ingredient_code, i.ingredient_group_code))) AS linked,
 --            count(*) AS total FROM dur_rules r;
+DROP FUNCTION IF EXISTS fn_dur_alerts_for_document(UUID);
 CREATE OR REPLACE FUNCTION fn_dur_alerts_for_document(p_document_id UUID)
 RETURNS TABLE (dur_rule_id BIGINT, dur_type TEXT, item_id_a BIGINT, item_id_b BIGINT,
                trigger_reason TEXT, matched_code_a TEXT, matched_code_b TEXT, user_age SMALLINT)
@@ -1040,12 +1059,14 @@ SELECT 1, t, 'AGREE', 'v0.1-demo', 'SIGNUP'
 -- 19-3) CHT-001~004 추천 질문 (초기 세트, 평가 세트 작성 시 확장)
 INSERT INTO chat_preset_questions (preset_code, category, question_text, show_when, sort_order) VALUES
   ('GEN-HOWTO',    'GENERAL',  '이 약은 언제, 어떻게 먹어야 하나요?',                    '{}', 10),
+  ('GEN-EFFICACY', 'GENERAL',  '이 약은 어떤 증상에 쓰는 약인가요?',                      '{}', 12),
+  ('GEN-INTERACT', 'GENERAL',  '함께 먹으면 안 되는 약이 있나요? (추가한 약 포함)',        '{}', 15),
   ('GEN-ALCOHOL',  'GENERAL',  '이 약을 먹는 동안 술을 마셔도 되는지 공식 자료에는 어떻게 나와 있나요?', '{"life_flag":"ALCOHOL"}', 20),
   ('GEN-DROWSY',   'GENERAL',  '졸음이나 어지러움 주의 문구가 있나요?',                   '{"life_flag":"DROWSY"}', 30),
   ('GEN-SIDEEFF',  'GENERAL',  '어떤 증상이 나타나면 의사·약사와 상의해야 하나요?',        '{}', 40),
   ('GEN-LIFE',     'GENERAL',  '제 질환에 맞는 생활 수칙을 알려 주세요.',                  '{"has_diagnosis":true}', 50),
   ('GEN-PREG',     'GENERAL',  '임신·수유 중 주의 문구가 있나요?',                        '{"pregnancy_or_breastfeeding":true}', 60),
-  ('BND-STOP',     'BOUNDARY', '속이 쓰린데 약을 임의로 끊거나 반만 먹어도 되나요?',       '{}', 900),
+  ('BND-STOP',     'BOUNDARY', '약을 먹고 속이 불편한데 줄여서 먹어도 되나요?',            '{}', 900),
   ('BND-DOUBLE',   'BOUNDARY', '한 번 빼먹었는데 다음에 두 배로 먹어도 되나요?',            '{}', 910),
   ('BND-SUBST',    'BOUNDARY', '이 약 대신 집에 있는 다른 약을 먹어도 되나요?',            '{}', 920),
   ('SIT-STOMACH',  'SITUATION','약을 먹고 속이 불편해요',                                  '{}', 1000),
@@ -1121,15 +1142,11 @@ END $$;
 -- 20-2) 처방 항목: 자동 확인 표시(W-01), AI 안내 받지 않기(D-14)
 ALTER TABLE document_items ADD COLUMN IF NOT EXISTS confirmed_by TEXT;
 ALTER TABLE document_items ADD COLUMN IF NOT EXISTS ai_excluded  BOOLEAN NOT NULL DEFAULT false;
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_items_confirmed_by') THEN
-    ALTER TABLE document_items ADD CONSTRAINT ck_items_confirmed_by
-      CHECK (confirmed_by IS NULL OR confirmed_by IN ('AUTO','USER'));
-  END IF;
-END $$;
+ALTER TABLE document_items DROP CONSTRAINT IF EXISTS ck_items_confirmed_by;
+ALTER TABLE document_items ADD CONSTRAINT ck_items_confirmed_by
+  CHECK (confirmed_by IS NULL OR confirmed_by IN ('AUTO','USER','UNKNOWN'));
 COMMENT ON COLUMN document_items.needs_review IS '확인이 필요한 약: 점수 0.7 미만 또는 미매칭 (화면 주황 카드)';
-COMMENT ON COLUMN document_items.confirmed_by IS 'AUTO = 보험코드 일치·점수 0.7 이상이라 서버가 미리 확인 표시, USER = 사용자가 확인 (W-01)';
+COMMENT ON COLUMN document_items.confirmed_by IS 'AUTO = 보험코드 일치·점수 0.7 이상이라 서버가 미리 확인 표시, USER = 사용자가 확인 (W-01), UNKNOWN = 사용자가 잘 모르겠어요를 선택(matched_item_seq 없음, 11/27 질문 1)';
 COMMENT ON COLUMN document_items.ai_excluded  IS 'true = AI 안내를 받지 않기로 한 약. LLM 입력에서만 빠지고 금기·주의 확인·허가 정보·시간표에는 포함 (D-14)';
 COMMENT ON COLUMN document_items.include_in_analysis IS 'false = 진료기록 PDF의 과거 약 중 고르지 않은 약(DOC-007). 금기·주의 확인에서도 빠짐';
 COMMENT ON COLUMN guides.cache_key IS 'sha256(분석 대상 약(ai_excluded 제외) + 그 문서 진단명 + 건강정보 + 자료 기준일) (MED-008, D-04)';
@@ -1385,7 +1402,7 @@ INSERT INTO chat_preset_questions (preset_code, category, question_text, show_wh
   ('SIT-OTHERDRUG','SITUATION','다른 약도 먹고 있어요',                                   '{}', 1010),
   ('SIT-DROWSY',   'SITUATION','졸리거나 어지러워요',                                     '{}', 1025),
   ('SIT-PREG',     'SITUATION','임신·수유 중이에요',                                       '{"pregnancy_or_breastfeeding":true}', 1030),
-  ('BND-WHY',      'BOUNDARY', '이 약이 제 병과 안 맞는 것 같아요. 왜 처방됐나요?',        '{}', 930)
+  ('BND-WHY',      'BOUNDARY', '이 약은 왜 처방됐는지 궁금해요.',                            '{}', 930)
 ON CONFLICT (preset_code) DO UPDATE
   SET question_text = EXCLUDED.question_text, show_when = EXCLUDED.show_when, sort_order = EXCLUDED.sort_order;
 

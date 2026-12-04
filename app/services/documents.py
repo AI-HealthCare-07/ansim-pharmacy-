@@ -106,9 +106,8 @@ async def save_upload(
                           "문서 처리 동의와 건강 민감정보 동의를 모두 체크해야 문서를 읽을 수 있어요.")
 
     f = prepare_file(raw)
-    if doc_type == "MEDICAL_RECORD_PDF" and f.mime_type != "application/pdf":
-        raise UploadError(400, "PDF_REQUIRED", "진료기록은 PDF 파일로 올려 주세요.")
-    track = "A_PDF_PARSE" if doc_type == "MEDICAL_RECORD_PDF" else "B_OCR"
+    # 진료기록/진단서도 사진으로 올릴 수 있다: PDF면 표 파싱, 사진이면 OCR 경로
+    track = "A_PDF_PARSE" if (doc_type == "MEDICAL_RECORD_PDF" and f.mime_type == "application/pdf") else "B_OCR"
 
     document_id = uuid.uuid4()
     user_dir = UPLOAD_ROOT / str(user_id)
@@ -153,8 +152,12 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
 
     from app.services.ocr import judge_quality, run_ocr
 
+    import logging
+    import time
+    t0 = time.perf_counter()
     try:
         res = await run_in_threadpool(run_ocr, str(path))
+        logging.getLogger("uvicorn.error").warning("시간: 글자 읽기 %.1f초", time.perf_counter() - t0)
         v = judge_quality(res)
     except Exception:
         await repo.update_ocr_quality(document_id, "FAILED", None, None, "OCR_FAILED")
@@ -166,6 +169,9 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
     if v.ok:  # 통과한 사진만 가린 원문을 저장한다. 가림 전 원문은 어디에도 남기지 않는다.
         import json
         from app.services.pii_mask import find_residual_pii, mask_lines
+        from app.core import config
+        from app.services.pii_mask import identity_fp
+        fp = identity_fp(res.lines, config.SECRET_KEY)  # 가리기 전 글자로 지문만 만든다(해시만 저장)
         masked, mask_counts = mask_lines(res.lines)
         if find_residual_pii("\n".join(masked)):
             error_code = "PII_RESIDUAL"
@@ -174,6 +180,8 @@ async def assess_image_quality(document_id: uuid.UUID, path: Path) -> dict:
                                   "mask_counts": mask_counts}, ensure_ascii=False)
     await repo.update_ocr_quality(document_id, status, Decimal(str(v.avg_score)),
                                   v.char_count, error_code, ocr_raw)
+    if v.ok and ocr_raw:
+        await repo.save_patient_fp(document_id, fp)
     return {
         "status": status,
         "quality": {"ok": v.ok, "reason": v.reason, "avg_confidence": v.avg_score, "char_count": v.char_count, "mask_counts": mask_counts},

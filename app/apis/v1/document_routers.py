@@ -33,6 +33,7 @@ import uuid as _uuid
 
 from app.repositories import document_repository as _repo
 from app.services.structuring import StructuringError, structure_ocr
+from app.services.matching import match_document
 
 STRUCT_ERR_STATUS = {"PII_RESIDUAL": 422, "NO_API_KEY": 500, "STRUCTURE_INVALID": 502}
 
@@ -42,13 +43,19 @@ async def structure_document(document_id: _uuid.UUID):
     row = await _repo.get_for_structure(document_id, DEMO_USER_ID)
     if row is None:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    if row.get("source_track") == "A_PDF_PARSE":
+        return await _structure_pdf_table(document_id, row)
     raw = row["ocr_raw"]
     raw = _json.loads(raw) if isinstance(raw, str) else raw
-    if not raw or row["status"] not in ("EXTRACTED", "STRUCTURED"):
+    if not raw or row["status"] not in ("EXTRACTED", "STRUCTURED", "MATCHED"):
         return JSONResponse(status_code=409, content={
             "error_code": "NOT_READY", "message": "글자 읽기가 끝난 문서만 정리할 수 있어요."})
+    import logging as _lg
+    import time as _t
+    _t0 = _t.perf_counter()
     try:
         doc, usage = await structure_ocr(raw["lines"])
+        _lg.getLogger("uvicorn.error").warning("시간: AI 약 정리 %.1f초", _t.perf_counter() - _t0)
     except StructuringError as e:
         return JSONResponse(status_code=STRUCT_ERR_STATUS.get(e.code, 500),
                             content={"error_code": e.code, "message": e.message})
@@ -58,14 +65,66 @@ async def structure_document(document_id: _uuid.UUID):
         return JSONResponse(status_code=502, content={
             "error_code": "AI_UNAVAILABLE", "message": "AI 응답을 받지 못했어요. 잠시 뒤 다시 시도해 주세요."})
     data = doc.model_dump(mode="json")
+    await _enrich_diagnoses(data["diagnoses"])
     await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), doc.visit_date,
                                 _json.dumps(data["diagnoses"], ensure_ascii=False))
-    return {"document_id": str(document_id), "status": "STRUCTURED", "structured": data, "usage": usage}
+    _t1 = _t.perf_counter()
+    items = await match_document(document_id, data["drugs"])
+    _lg.getLogger("uvicorn.error").warning("시간: 약 찾기 %.1f초", _t.perf_counter() - _t1)
+    return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": usage,
+            "timing": {"ai_sec": round(_t1 - _t0, 2), "match_sec": round(_t.perf_counter() - _t1, 2)}}
+
+
+_PDF_DRUG_KEYS = ("name", "edi_code", "dose_per_time", "dose_unit", "times_per_day", "total_days", "timing")
+
+
+async def _structure_pdf_table(document_id, row):
+    """글자가 든 PDF(심평원 처방조제정보 표)는 AI 없이 표를 직접 읽는다."""
+    from pathlib import Path
+    from starlette.concurrency import run_in_threadpool
+    from app.services.pdf_table import UnsupportedPdf, parse_prescription_pdf
+
+    if row["status"] not in ("UPLOADED", "STRUCTURED", "MATCHED"):
+        return JSONResponse(status_code=409, content={
+            "error_code": "NOT_READY", "message": "이 문서는 지금 정리할 수 없어요."})
+    try:
+        parsed = await run_in_threadpool(lambda: parse_prescription_pdf(Path(row["storage_path"]).read_bytes()))
+    except UnsupportedPdf:
+        return JSONResponse(status_code=422, content={
+            "error_code": "PDF_UNSUPPORTED",
+            "message": "이 PDF는 아직 읽지 못해요. 처방 내용이 보이는 화면이나 종이를 사진으로 올려 주세요."})
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("pdf parse failed: %s", document_id)
+        return JSONResponse(status_code=422, content={
+            "error_code": "PDF_UNSUPPORTED", "message": "PDF를 읽는 중 문제가 생겼어요. 사진으로 올려 주세요."})
+    drugs = [{k: d.get(k) for k in _PDF_DRUG_KEYS} for d in parsed["drugs"]]
+    history = {d["name"]: {"last_date": d["last_date"], "prescription_count": d["prescription_count"]} for d in parsed["drugs"]}
+    from datetime import date as _date
+    visit = _date.fromisoformat(parsed["visit_date"]) if parsed["visit_date"] else None
+    data = {"doc_kind": "MEDICAL_RECORD", "visit_date": parsed["visit_date"], "drugs": drugs,
+            "diagnoses": parsed["diagnoses"], "visits": parsed.get("visits") or [], "unclear": [], "history": history, "row_count": parsed["row_count"]}
+    await _enrich_diagnoses(data["diagnoses"])
+    await _enrich_diagnoses(data["visits"])  # 사전의 공식 병명(띄어쓰기 있음)을 붙인다
+    await _repo.save_structured(document_id, _json.dumps(data, ensure_ascii=False), visit,
+                                _json.dumps(data["diagnoses"], ensure_ascii=False))
+    try:  # 같은 사람 비교용 지문(PDF 글자에 이름·생년월일이 있을 때만. 해시만 저장한다)
+        import pymupdf
+        from app.core import config
+        from app.services.pii_mask import identity_fp
+        with pymupdf.open(stream=Path(row["storage_path"]).read_bytes(), filetype="pdf") as pdf:
+            await _repo.save_patient_fp(document_id, identity_fp([ln for pg in pdf for ln in pg.get_text().splitlines()], config.SECRET_KEY))
+    except Exception:
+        pass
+    await _repo.mark_pdf_table_parse(document_id)
+    items = await match_document(document_id, drugs)
+    return {"document_id": str(document_id), "status": "MATCHED", "structured": data, "items": items, "usage": None}
 
 
 from pydantic import BaseModel as _BaseModel, Field as _Field
 
 from app.services.structuring import KCD_RE as _KCD_RE
+from app.services.kcd import enrich_diagnoses as _enrich_diagnoses
 
 
 class DiagnosisEdit(_BaseModel):
@@ -88,8 +147,48 @@ async def edit_diagnoses(document_id: _uuid.UUID, body: DiagnosesEditRequest):
         name = (d.name or "").strip() or None
         if code or name:
             items.append({"kcd_code": code, "name": name, "kcd_autocorrected": False, "user_edited": True})
+    await _enrich_diagnoses(items)
     row = await _repo.update_diagnoses(document_id, DEMO_USER_ID, _json.dumps(items, ensure_ascii=False))
     if row is None:
         return JSONResponse(status_code=409, content={
             "error_code": "NOT_EDITABLE", "message": "정리가 끝났고 아직 확정하지 않은 문서만 고칠 수 있어요."})
     return {"document_id": str(document_id), "status": row["status"], "diagnoses": items}
+
+
+@document_router.get("/{document_id}/same-person/{other_id}")
+async def same_person_check(document_id: _uuid.UUID, other_id: _uuid.UUID):
+    """두 서류가 같은 사람의 것인지(SAME/LIKELY/UNKNOWN/DIFFERENT). 이름·생년월일 원본이 아니라 해시 지문만 비교한다."""
+    from app.services.pii_mask import same_person
+    a, ok_a = await _repo.get_patient_fp(document_id, DEMO_USER_ID)
+    b, ok_b = await _repo.get_patient_fp(other_id, DEMO_USER_ID)
+    if not (ok_a and ok_b):
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    return {"verdict": same_person(a, b)}
+
+
+@document_router.get("/{document_id}/member-check")
+async def member_check(document_id: _uuid.UUID):
+    """서류의 이름·생년월일이 로그인한 회원 본인과 맞는지(SAME/LIKELY/DIFFERENT/UNKNOWN). 해시 지문만 비교한다."""
+    from tortoise import connections
+    from app.core import config
+    from app.services.pii_mask import member_fp, member_match
+    fp, ok = await _repo.get_patient_fp(document_id, DEMO_USER_ID)
+    if not ok:
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    rows = await connections.get("default").execute_query_dict("SELECT name, birth_year FROM users WHERE user_id = $1", [DEMO_USER_ID])
+    if not rows:
+        return {"verdict": "UNKNOWN"}
+    return {"verdict": member_match(member_fp(rows[0]["birth_year"], rows[0]["name"], config.SECRET_KEY), fp)}
+
+@document_router.get("/member-info")
+async def member_info():
+    """화면 위쪽에 보여 줄 로그인 회원 정보(이름·성별·출생 연도). 서류와 비교하는 기준이 이 회원이다."""
+    from tortoise import connections
+    rows = await connections.get("default").execute_query_dict(
+        "SELECT name, birth_year, gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+    if not rows:
+        return {"name": None, "gender": None, "gender_label": "확인 안 됨", "birth_year": None}
+    r = rows[0]
+    g = str(r["gender"] or "").upper()
+    label = "남성" if g in ("M", "MALE") else "여성" if g in ("F", "FEMALE") else "확인 안 됨"
+    return {"name": r["name"], "gender": g or None, "gender_label": label, "birth_year": r["birth_year"]}

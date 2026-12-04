@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
+from collections import OrderedDict
 import re
 from datetime import date
 from typing import Literal
@@ -16,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from app.services.pii_mask import find_residual_pii
 
 MODEL = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
-KCD_RE = re.compile(r"^[A-Z]\d{2}(?:\.\d{1,2})?$")
+KCD_RE = re.compile(r"^[A-Z]\d{2}(?:\.?\d{1,3})?$")  # 점 있어도 없어도 되고, 세세분류(5자리)까지 받는다
 KCD_FIX = {"1": "I", "l": "I", "|": "I", "0": "O"}  # OCR이 자주 헷갈리는 첫 글자
 
 
@@ -90,6 +92,10 @@ SYSTEM = """당신은 처방전·약봉투·진료기록의 OCR 글자를 정해
 반드시 record_prescription 도구로만 답합니다."""
 
 
+_CACHE: "OrderedDict[str, StructuredDoc]" = OrderedDict()  # 서버가 켜져 있는 동안만 유지(재시작하면 비워짐)
+_CACHE_MAX = 64
+
+
 def _client():
     import anthropic
     key = os.getenv("ANTHROPIC_API_KEY")
@@ -104,6 +110,13 @@ async def structure_ocr(lines: list[str]) -> tuple[StructuredDoc, dict]:
     residual = find_residual_pii(text)
     if residual:  # 가림이 덜 된 글은 절대 보내지 않는다
         raise StructuringError("PII_RESIDUAL", f"가리지 못한 정보가 남아 전송하지 않았어요: {residual}")
+
+    # 같은 글(가린 뒤)이면 AI를 다시 부르지 않는다. 가린 글의 해시만 키로 쓰고 글 자체는 저장하지 않는다.
+    key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    hit = _CACHE.get(key)
+    if hit is not None:
+        _CACHE.move_to_end(key)
+        return hit.model_copy(deep=True), {"model": MODEL, "attempts": 0, "input_tokens": 0, "output_tokens": 0, "cached": True}
 
     client = _client()
     messages = [{"role": "user", "content": f"다음은 가린 OCR 글자입니다.\n\n{text}"}]
@@ -122,7 +135,11 @@ async def structure_ocr(lines: list[str]) -> tuple[StructuredDoc, dict]:
             last_error = "도구 응답이 없음"
             continue
         try:
-            return StructuredDoc.model_validate(block.input), usage
+            doc = StructuredDoc.model_validate(block.input)
+            _CACHE[key] = doc.model_copy(deep=True)
+            while len(_CACHE) > _CACHE_MAX:
+                _CACHE.popitem(last=False)
+            return doc, usage
         except ValidationError as e:
             last_error = str(e)
             messages += [

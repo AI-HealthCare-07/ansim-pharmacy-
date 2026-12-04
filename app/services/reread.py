@@ -12,7 +12,7 @@ import re
 
 from app.services.matching import match_one
 
-LOCATE_MIN = 0.5  # 같은 줄을 찾는 기준(처음 읽은 글자 vs 다시 읽은 글자)
+LOCATE_MIN = 0.6  # 같은 줄을 찾는 기준(핵심 이름끼리 비교. 0.5는 트원스타↔무코스타처럼 "스타"만 같아도 통과해서 0.6으로 올림, 2026-12-04)
 
 
 def _squash(t: str) -> str:

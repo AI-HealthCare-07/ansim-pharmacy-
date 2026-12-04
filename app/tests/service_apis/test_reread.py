@@ -35,3 +35,9 @@ def test_only_form_and_unit_similar_line_not_used():
     """록소닌정60mg 와 지르텍정10mg 는 '정'·'0mg'만 닮는다. 같은 줄로 보면 안 된다(2026-12-04 발견)."""
     r = asyncio.run(find_by_reread(Conn("지르텍정10mg"), "록소닌정60mg", ["지르텍정10mg"]))
     assert r is None
+
+
+def test_partly_shared_syllables_not_same_line():
+    """트원스타(트윈스타 오독)와 무코스타는 '스타'만 같다(2026-12-04 DB 점검에서 발견)."""
+    assert asyncio.run(find_by_reread(Conn("무코스타정100mg"), "트원스타정40/5mg", ["무코스타정100mg"])) is None
+    assert asyncio.run(find_by_reread(Conn("타이레놀정500밀리그람"), "에페리손정50mg", ["타이레놀정500밀리그람"])) is None

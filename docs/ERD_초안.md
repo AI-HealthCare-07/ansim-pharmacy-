@@ -3,6 +3,7 @@
 > 기준: `infra/db/schema.sql` (PostgreSQL 16 + pgvector + pg_trgm)
 > 261125 수정: 기획 검토 결정 반영 (그림의 컬럼 추가 + 5장 변경 사항). 근거 `docs/review/decision_log_261125.md`
 > 요구사항 ID: USR 회원 · DOC 문서/OCR · MED 의약품/주의/안내 · CHT 챗봇 · SAF 안전 · SYS 시스템 · QAT 검증 · DAT 데이터
+> 261206 수정: 11/27~12/3 DB 변경(`infra/db/patches` 21개) 반영. **6장이 앞 장들보다 우선**하며, 카탈로그(3장) 끝에 신규 행을 이어 붙였습니다.
 > 범례: 🟦 기존 적재 테이블(구조 유지, 인덱스·`dur_rule_id`·FK만 보강) / ⬜ 신규 서비스 테이블
 
 ## 1. 전체 ER 다이어그램
@@ -395,6 +396,15 @@ erDiagram
 | ai_output_reports | 신규 | AI 답변 신고·이의 제기 | SAF-003 | 3, 5 |
 | pipeline_metrics | 신규 | 단계별 응답 시간 | SYS-003 | — |
 | deletion_logs | 신규 | 탈퇴·개별 기록 삭제·원본 삭제 기록 | USR-006, SYS-001 | — |
+| kcd_codes | 신규(11/27) | 심평원 상병마스터 기반 상병코드 사전(코드 검증·이름 표시용, 진단 근거 아님) | 진단서 병명 | 2, 3 |
+| benefit_list_versions / benefit_list_entries | 신규(11/27) | 급여목록 월별 판 이력과 EDI별 주성분코드 | DOC-004, DAT-001 | 2, 3 |
+| medicine_permit_detail / medicine_permit_ingredients / medicine_permit_detail_history | 신규(11/27) | 식약처 허가 상세 원문(효능효과·용법용량·주의사항 XML), 원료(M코드), 변경 이력 | MED-002~005 | 3 |
+| dur_api_loads / dur_api_items / dur_api_pairs | 신규(11/30) | DUR 공공 API 적재 이력, 품목 단위 7유형, 품목 간 병용금기 쌍 | MED-010, 화면 3 | 3 |
+| medicine_std_codes | 신규(11/30) | 품목 ↔ 일반명코드(표준코드 바코드 자료) | DOC-004 | 2 |
+| approval_check_drugs | 신규(12/2) | 병용·사용 승인을 따로 확인할 수 있는 약 목록(사전승인·중증·항암 병용) | 화면 3 | 3 |
+| medicine_permit_flags | 신규(12/2) | 희귀의약품 여부·ATC·신약 분류(승인 확인 보조) | 화면 3 | 3 |
+| drug_max_dose | 신규(12/3) | 성분별 1일 최대 투여량(용량 점검 보조) | 화면 3 | 3 |
+| drug_reevaluation | 신규(12/3) | 의약품 재평가 대상 목록과 품목 연결 | 화면 3 | 3 |
 
 ## 4. 설계상 핵심 결정
 
@@ -425,3 +435,64 @@ erDiagram
 | 시드 | `SIT-OTHERHOSP` → `SIT-OTHERDRUG`(다른 약도 먹고 있어요), `SIT-DROWSY` 추가, `SIT-PREG`에 임신·수유 조건, 경계 질문 `BND-WHY`(처방 이유) 추가 | D-09, D-12, S-04 |
 
 설계 결정 추가: 안내서와 대화는 문서 하나의 정보만 쓰고, 문서 경계를 넘는 것은 처방 간 병용금기뿐이다(D-04). 2차에서 문서를 섞는 기능을 넣을 때는 `guides`·`chat_sessions`에 `source_document_ids`를 둔다.
+
+## 6. 11/27~12/3 변경 사항 (이 장이 앞 장보다 우선)
+
+> 근거: `infra/db/patches/20261126_*`~`20261203_*` (21개). `schema.sql`에는 합쳐지지 않았고 패치로만 적용됩니다. 12/11 동결 전에 합치거나 적용 순서를 문서화합니다.
+
+### 6-1. 새 테이블 14개
+
+| 테이블 | 키 | 주요 컬럼 | 연결·용도 |
+|---|---|---|---|
+| `benefit_list_versions` | `list_month` | `base_date`, `source_file`, `row_count` | 급여목록 월별 판 |
+| `benefit_list_entries` | (`list_month`, `edi_code`) | `main_ingredient_code`, `same_form_code`, `product_name`, `note` | → `benefit_list_versions`. EDI별 주성분코드 이력 |
+| `kcd_codes` | `sick_cd` | `name_ko`, `name_en`, `sex_flag`, `max_age`, `min_age` | 진단서 병명·상병코드 검증, 이름 표시 |
+| `medicine_permit_detail` | `item_seq` | `ee_doc_data`(효능효과), `ud_doc_data`(용법용량), `nb_doc_data`(주의사항), `atc_code`, `chart`, `storage_method` | 안내 문구의 근거 원문. DUR 판정 근거 아님 |
+| `medicine_permit_ingredients` | (`item_seq`, `m_code`) | `ingr_name` | 식약처 원료 코드(M…). 심평원 주성분코드와 다른 체계 |
+| `medicine_permit_detail_history` | 해시 기준 | 변경 시점 본문 스냅샷 | `snapshot_permit_detail()`, `permit_detail_hash()` |
+| `dur_api_loads` | `batch_id` | `loaded_at`, `source_dir`, `note` | DUR API 적재 회차 |
+| `dur_api_items` | `row_hash` | `dur_type`(노인주의·임부금기·용량주의·투여기간주의·특정연령대금기·효능군중복·분할주의), `item_seq`, `ingr_code`, `prohbt_content` | → `dur_api_loads`. 품목 단위 DUR |
+| `dur_api_pairs` | `row_hash` | `item_seq_a/b`, `ingr_code_a/b`, `prohbt_content` | → `dur_api_loads`. 품목 간 병용금기 쌍 |
+| `medicine_std_codes` | (`item_seq`, `generic_code`) | `source_file` | 일반명코드 연결 |
+| `approval_check_drugs` | `id` | `category`(PRIOR_APPROVAL·SEVERE_DISEASE·ANTICANCER_COMBO), `match_kind`(PRODUCT_NAME·INGREDIENT), `match_value`, `source_title`, `source_note` | 승인 확인 목록(일부). 판정하지 않고 "확인할 내용"으로만 표시 |
+| `medicine_permit_flags` | `item_seq` | `rare_drug_yn`, `atc_code`, `newdrug_class_name` | 승인 확인 보조 |
+| `drug_max_dose` | `row_hash` | `cpnt_kor_nm`, `max_qy`, `max_qy_unit`, `route` | 1일 최대 투여량 |
+| `drug_reevaluation` | `row_hash` | `item_name`, `reevalt_year`, `result_date`, `item_seq`(→ `medicines`, SET NULL), `link_method` | 재평가 대상 |
+
+### 6-2. 기존 테이블 컬럼 추가
+
+| 대상 | 변경 | 근거 |
+|---|---|---|
+| `documents` | `patient_fp JSONB` 추가. 같은 사람 서류 비교용 지문 `{b, n, y}`(비밀키 HMAC 해시만, 이름·생년 원문은 저장하지 않음). 회원 본인 확인(`member_fp`)에도 사용 | 12/3 `20261203_patient_fp.sql`, 12/4 |
+| `medicine_edi_codes` | `ingredient_source_list`(주성분코드를 가져온 급여목록 판), `ingredient_in_current_list`(그 판이 최신인지), `ingredient_code_prev`, `ingredient_code_changed_at`(교정 전 값·시각) | 11/27 급여목록 이력, 주성분코드 교정 |
+| `document_items.confirmed_by` | 값 `UNKNOWN` 허용 추가 | 11/27 `confirmed_by_unknown.sql` |
+
+### 6-3. 뷰·함수
+
+| 이름 | 용도 |
+|---|---|
+| `v_item_ingredients_src` | 품목별 주성분코드와 출처 판·최신 여부 |
+| `fn_medicine_status_inputs(item_seq)` | 약 상태(허가·급여·정지 등) 판단 입력 모음 |
+| `fn_dur_items_for_medicine(item_seq)` | 품목의 DUR 항목 조회 |
+| `fn_dur_pairs_for_items(item_seqs[])` | 품목 묶음의 병용금기 쌍 조회 |
+| `fn_norm_drug_name(text)` | 약 이름 정규화(단위·변형 처리), 정규화 이름 인덱스 |
+| `search_medicines` 패치 3종 | 기본 이름·원문 이름 검색, 수출용 제외 |
+| `snapshot_permit_detail`, `permit_detail_hash` | 허가 상세 이력 스냅샷 |
+
+### 6-4. 설계 결정 추가
+
+1. **같은 사람 서류와 회원 본인 확인은 해시 지문으로 합니다.** 이름·생년 원문은 DB에 저장하지 않습니다(`patient_fp`). 생년이 다르게 읽혀도 이름이 같으면 `UNKNOWN`으로 두고 다른 사람이라고 단정하지 않습니다.
+2. **허가 상세는 안내 문구의 근거 원문이고 DUR 판정 근거가 아닙니다.** 진단서 병명과 약 효능 연결(`dx_match`)은 허가 효능효과 문구를 그대로 보여 주고 맞는지 판단하지 않습니다.
+3. **승인 확인 약 목록(`approval_check_drugs`)은 일부 목록입니다.** 심평원 공고 전체가 아니며, 화면에 "승인 여부는 병원·약국에 확인" 안내만 합니다.
+4. **회원 성별 `users.gender`는 `M`·`F`·`OTHER`입니다.** 남성 회원은 임부 금기 항목을 회색(참고용)으로 표시하고, 쉬운 약 설명에서 임신·수유 문장을 뺍니다. 화면에는 남성·여성으로 표시합니다.
+
+### 6-5. 코드가 실제로 쓰는 테이블 (12/6 기준)
+
+| 구분 | 테이블 |
+|---|---|
+| 저장·조회에 사용 | `users`, `consent_logs`, `documents`, `document_items`, `chat_sessions`, `chat_messages`, `evidence_citations` |
+| 조회에 사용 | `drug_warnings`, `medicine_permit_detail`, `kcd_codes`, `dur_api_items`, `approval_check_drugs` |
+| 적재만 됨(화면 연결은 12/11 이후) | `dur_api_pairs`(병용금기 쌍은 함수·뷰 경유 확인 필요), `drug_max_dose`, `drug_reevaluation`, `medicine_permit_flags` |
+| 아직 저장 안 함 | `guides`, `guide_feedback`, `medication_schedules`, `dur_alerts`, `ai_output_reports`. 안내서·시간표는 요청 때 계산해 화면에 보여 주고 저장하지 않음 |
+
+> 위 표는 `app/` 코드의 SQL 사용처 검색 결과이며, 12/11 동결 전에 다시 점검합니다. 로그인(12/7) 전이라 `user_id=1` 한 명만 사용합니다.

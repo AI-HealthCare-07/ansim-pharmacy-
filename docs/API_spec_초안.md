@@ -2,6 +2,7 @@
 
 > 기준: 요구사항 정의서(261125), `infra/db/schema.sql`, `docs/ERD_초안.md`, `docs/wireframe_5screens_초안.md`, `docs/privacy_policy_draft.md`, `docs/review/decision_log_261125.md`
 > 261125 수정: 기획 검토 결정(D-01~D-24, F·S·W·PR·P 항목) 반영. 바뀐 엔드포인트는 **8장 변경 사항**이 각 절보다 우선합니다.
+> 261206 수정: 12/4 초기 모델 시연 코드(`app/apis/v1`) 기준 **구현 상태 대조**를 10장에 추가했습니다. **10장이 앞 장들보다 우선**하며, 1~9장의 설계(번호 A1~S1)는 목표 설계로 유지합니다.
 > 백엔드: FastAPI + Pydantic / 라우터: `app/routers/{auth, documents, drugs, guides, chat, system}`
 > 형식: OT 자료집 「기획 문서 안내 2」의 API 명세서 구성(API 개요 → 요청 → 응답)을 따릅니다.
 
@@ -934,3 +935,78 @@
 |---|---|---|
 | GET | `/api/v1/auth/{provider}/login` | USR-007 소셜 로그인 시작 (`kakao`·`naver`·`google`) |
 | GET | `/api/v1/auth/{provider}/callback` | USR-007 콜백 → A2와 같은 토큰 발급 |
+
+---
+
+## 10. 구현 상태 대조 (12/6 기준, 이 장이 앞 장보다 우선)
+
+> 기준: `app/apis/v1/*.py`의 실제 라우트. 상태: **구현** = 같은 경로로 동작 / **다름** = 기능은 있으나 경로·방식이 설계와 다름 / **예정** = 코드 없음(12/7 로그인 이후·12/11 이전 순서로 진행).
+> 인증: 지금은 `user_id=1` 고정(`DEMO_USER_ID`)이며 `Authorization` 헤더 없이 동작합니다. 12/7 이후 로그인으로 바꿔도 경로와 응답 형식은 같습니다.
+
+### 10-1. 설계 번호별 상태
+
+| # | 설계 경로 | 상태 | 실제 코드 / 비고 |
+|---|---|---|---|
+| A1 | `POST /auth/signup` | 구현 | 201 |
+| A2 | `POST /auth/login` | 구현 | access 토큰은 본문, refresh 토큰은 쿠키 |
+| A3 | `POST /auth/refresh` | 다름 | 코드는 `GET /auth/token/refresh` |
+| A4 | `POST /auth/logout` | 예정 | |
+| U1·U2 | `/users/me/consents` | 예정 | 동의는 업로드(D1) 때 `consent_logs`에 기록 |
+| U3·U4 | `/users/me/health` | 예정 | |
+| — | `GET·PATCH /users/me` | 구현 | 설계에는 없던 회원 정보 조회·수정 |
+| U5 | `GET /users/me/records` | 예정 | |
+| U6 | `DELETE /users/me` | 예정 | |
+| D1 | `POST /documents` | 구현 | 아래 10-2 참고(진단서 사진·PDF 모두 허용) |
+| D2 | `GET /documents/{id}/status` | 예정 | 업로드·구조화는 동기 처리 |
+| D3 | `GET /documents/{id}/items` | 구현 | |
+| D4 | `PATCH /documents/{id}/items/{item_id}` | 구현 | `matched_item_seq`, `unknown`, `ai_excluded` |
+| D5 | `POST /documents/{id}/items` | 예정 | 빠진 약 추가는 화면에서 약 검색(R1) 후 안내서 요청에 `extra_item_seqs`로 넘김 |
+| D6 | `PUT /documents/{id}/confirmation` | 구현 | 확정 시 원본 파일·OCR 원문 즉시 삭제(D-03) |
+| D7 | `GET /documents/{id}/analysis` | 다름 | 안내서 `GET·POST /documents/{id}/guide`가 대신함 |
+| D8 | `DELETE /documents/{id}` | 예정 | |
+| D9 | `PATCH /documents/{id}` | 다름 | 진단명 수정은 `PATCH /documents/{id}/diagnoses` |
+| R1 | `GET /drugs/search?q=` | 구현 | q 2~60자 |
+| R2 | `GET /drugs/{item_seq}` | 예정 | |
+| G1 | `POST /documents/{id}/guides` | 다름 | `GET·POST /documents/{id}/guide`(단수). 요청 본문 `other_meds`, `extra_item_seqs` |
+| G2~G4, G6 | 안내서 조회·피드백·다시 만들기·신고 | 예정 | 안내서를 DB에 저장하지 않고 요청 때 조립 |
+| G5 | `GET /guides/{id}/schedule` | 다름 | `GET·POST /documents/{id}/schedule` |
+| C1 | `POST /chat/sessions` | 구현 | 본문 `document_id`, `extra_item_seqs` |
+| C2 | `GET /chat/sessions/{id}/messages` | 예정 | |
+| C3 | `POST /chat/sessions/{id}/messages` | 구현 | 본문 `preset_code` 또는 `content`, `extra_item_seqs` |
+| C4~C6 | 방문 전 질문·대화방 삭제·답변 신고 | 예정 | |
+| S1 | `GET /data-versions` | 예정 | |
+
+### 10-2. 12/4 시연 코드에만 있는 엔드포인트 (설계에 없던 것)
+
+| 메서드 | 경로 | 설명 | 요청 | 비고 |
+|---|---|---|---|---|
+| POST | `/documents/{document_id}/structure` | 올린 서류에서 약·병명·인적사항 지문을 구조화 | — | 업로드 뒤 호출 |
+| PATCH | `/documents/{document_id}/diagnoses` | 진단서 병명 수정 | `diagnoses[]`(최대 20개) | |
+| GET | `/documents/{document_id}/same-person/{other_id}` | 두 서류가 같은 사람인지 | — | `SAME`·`LIKELY`·`UNKNOWN`·`DIFFERENT`. 이름·생년 원문이 아니라 해시 지문만 비교 |
+| GET | `/documents/{document_id}/member-check` | 서류가 로그인 회원 본인 것인지 | — | `SAME`·`LIKELY`·`DIFFERENT`·`UNKNOWN`. 다른 사람이면 읽지 않고 서비스 대상 아님 안내 |
+| GET | `/documents/member-info` | 화면 위에 보여 줄 회원 정보 | — | `name`, `gender`, `gender_label`(남성·여성·확인 안 됨), `birth_year` |
+| POST | `/documents/{document_id}/items/{item_id}/reread` | [잘 모르겠어요] 전에 같은 사진을 한 번 더 읽음 | — | 자동 확인 규칙으로 찾으면 AUTO 확정(11/30 결정) |
+| GET·POST | `/documents/{document_id}/guide/easy` | 쉬운 약 설명(AI가 허가 원문을 약마다 3줄로 풀어 씀) | POST: `extra_item_seqs[]` | 근거 대조 실패 시 `available=false`. 남성 회원은 임신·수유 문장 제외 |
+| POST | `/documents/guide/dx-notes` | 서류 병명과 관련된 허가 문서 주의·금기 문장 | `item_seqs[]`, `diagnoses[]` | 원문 그대로, 판단 없음 |
+| POST | `/documents/guide/dx-match` | 서류 병명이 약의 허가 효능·효과에 있는지 | `item_seqs[]`, `diagnoses[]` | 적합 판단 없음, 근거 없으면 약사 확인 |
+
+### 10-3. D1 업로드 변경 (`POST /documents`)
+- `multipart/form-data`: `file`, `doc_type`, `consent_document_processing`, `consent_health_sensitive`.
+- 진단서·진료기록은 **사진(JPG·PNG)과 PDF 모두** 올릴 수 있습니다. PDF는 직접 파싱(`A_PDF_PARSE`), 사진은 OCR(`B_OCR`)로 처리하고, 진료기록의 사진 업로드 거부(`PDF_REQUIRED`)는 없앴습니다.
+- 화면에서는 "진단서·진료내역(사진 또는 PDF)" 한 종류로 선택하고, 내부 `doc_type`은 PDF면 `MEDICAL_RECORD_PDF`, 사진이면 `OTHER`로 보냅니다.
+
+### 10-4. 표시 체계(안내서 응답 → 화면)
+12/3~12/4에 정한 5단계 표시입니다. 판정이 아니라 확인할 내용으로만 보여 줍니다. 색은 `app/static/review.html` 기준이며 확인된 값만 적었습니다.
+
+| 단계 | 표시 | 뜻 | 화면 색 |
+|---|---|---|---|
+| 1 | 응급 안내 | 바로 병원·119 안내 | 노란 바탕(#FFF1A8) + 빨간 테두리 |
+| 2 | 함께 복용 금기 등 금기 | 허가 문서·DUR의 금기 | 금기 띠(`lvban`) + 빨간 태그 |
+| 3 | 중복 | 같은 성분·효능군 중복 처방 | 별도 문구 |
+| 4 | ◆ 사전승인 | 승인을 따로 확인할 수 있는 약(`approval_check_drugs`) | 연한 파랑(#E3F2FD) |
+| 5 | ◈ 병명 확인 | 서류 병명과 약 효능 연결(`dx-match`) | 연노랑(#FFF9D6) |
+| — | 참고용(회색) | 해당하지 않는 항목(남성 회원의 임부 금기 등) | 회색 |
+| — | 복약 상담 답변 | 챗봇 답변 카드("안심약국 답변", `✔ 새 답변` 배지 8초) | 연한 민트(#F0FBF7) |
+
+### 10-5. 오류 응답
+설계 0-3의 코드를 따릅니다. 챗봇은 대화방·문서를 못 찾으면 404 `NOT_FOUND`를 돌려줍니다.

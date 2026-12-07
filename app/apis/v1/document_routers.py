@@ -44,6 +44,9 @@ async def structure_document(uid: CurrentUserId, document_id: _uuid.UUID):
     row = await _repo.get_for_structure(document_id, uid)
     if row is None:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    if row.get("source_track") != "A_PDF_PARSE" and row.get("owner_check") not in ("CONFIRMED_AUTO", "CONFIRMED_SELF"):
+        return JSONResponse(status_code=403, content={"error_code": "OWNER_NOT_CONFIRMED",
+                            "message": "본인 서류인지 확인한 뒤에 정리할 수 있어요."})  # 확인 전에는 글자를 AI로 보내지 않는다
     if row.get("source_track") == "A_PDF_PARSE":
         return await _structure_pdf_table(document_id, row)
     raw = row["ocr_raw"]
@@ -179,7 +182,49 @@ async def member_check(uid: CurrentUserId, document_id: _uuid.UUID):
     rows = await connections.get("default").execute_query_dict("SELECT name, birth_year FROM users WHERE user_id = $1", [uid])
     if not rows:
         return {"verdict": "UNKNOWN"}
-    return {"verdict": member_match(member_fp(rows[0]["birth_year"], rows[0]["name"], config.SECRET_KEY), fp)}
+    verdict = member_match(member_fp(rows[0]["birth_year"], rows[0]["name"], config.SECRET_KEY), fp)
+    from app.services import owner_gate
+    from app.services.doc_delete import delete_document
+    conn = connections.get("default")
+    cur = (await conn.execute_query_dict("SELECT owner_check FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid]))[0]["owner_check"]
+    if cur == "PENDING" or verdict == "DIFFERENT":  # 다른 사람으로 보이면 언제든 막는다(PDF는 정리 뒤에야 이름이 읽힌다)
+        nxt = owner_gate.after_upload(verdict)
+        if nxt == "BLOCKED":  # 다른 사람 서류로 보이면 읽어 둔 내용과 원본을 바로 지운다
+            await delete_document(uid, document_id)
+            return {"verdict": verdict, "owner_check": "BLOCKED", "deleted": True}
+        if nxt != cur:
+            await conn.execute_query_dict(
+                "UPDATE documents SET owner_check = $3, owner_confirmed_at = now() WHERE document_id = $1 AND user_id = $2", [document_id, uid, nxt])
+        cur = nxt
+    return {"verdict": verdict, "owner_check": cur}
+
+
+class _OwnerAnswer(_BaseModel):
+    is_mine: bool
+
+
+@document_router.post("/{document_id}/owner-check")
+async def owner_check(uid: CurrentUserId, document_id: _uuid.UUID, body: _OwnerAnswer):
+    """'내 서류예요' 답변을 서버에 기록한다. 아니라고 하거나 다른 사람으로 보이면 서류를 지운다."""
+    from tortoise import connections
+    from app.core import config
+    from app.services import owner_gate
+    from app.services.doc_delete import delete_document
+    from app.services.pii_mask import member_fp, member_match
+    conn = connections.get("default")
+    rows = await conn.execute_query_dict("SELECT owner_check FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
+    if not rows:
+        return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
+    fp, _ = await _repo.get_patient_fp(document_id, uid)
+    me = await conn.execute_query_dict("SELECT name, birth_year FROM users WHERE user_id = $1", [uid])
+    verdict = member_match(member_fp(me[0]["birth_year"], me[0]["name"], config.SECRET_KEY), fp) if me else "UNKNOWN"
+    nxt = owner_gate.after_answer(rows[0]["owner_check"], verdict, body.is_mine)
+    if nxt == "BLOCKED":
+        await delete_document(uid, document_id)
+        return {"owner_check": "BLOCKED", "deleted": True}
+    await conn.execute_query_dict(
+        "UPDATE documents SET owner_check = $3, owner_confirmed_at = now() WHERE document_id = $1 AND user_id = $2", [document_id, uid, nxt])
+    return {"owner_check": nxt, "deleted": False}
 
 @document_router.get("/member-info")
 async def member_info(uid: CurrentUserId):

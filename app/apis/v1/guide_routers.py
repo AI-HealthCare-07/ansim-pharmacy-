@@ -47,6 +47,13 @@ SELECT di.item_id, di.drug_name, di.matched_item_seq::text AS item_seq, m.item_n
  WHERE di.document_id = $1 ORDER BY di.line_no
 """
 SQL_DUR_ITEMS = "SELECT dur_type, prohbt_content, remark, notification_date FROM fn_dur_items_for_medicine($1::text)"
+# 품목번호로 이어진 DUR이 없을 때(새로 허가된 품목 등): 같은 성분 한 가지짜리 약의 임부금기·연령금기·노인주의를 참고로 보여 준다
+SQL_DUR_BY_INGR = r"""SELECT DISTINCT a.dur_type, a.prohbt_content, a.remark, a.notification_date
+  FROM medicine_permit_detail p
+  JOIN dur_api_items a ON substring(a.main_ingr from '\[(M[0-9]+)\]') = substring(p.main_item_ingr from '\[(M[0-9]+)\]')
+ WHERE p.item_seq::text = $1 AND p.main_item_ingr NOT LIKE '%|%' AND a.main_ingr NOT LIKE '%|%'
+   AND a.dur_type IN ('임부금기','특정연령대금기','노인주의')
+ ORDER BY a.dur_type, a.notification_date DESC LIMIT 20"""
 SQL_PAIRS = "SELECT * FROM fn_dur_pairs_for_items($1::text[])"
 
 
@@ -66,6 +73,11 @@ async def _load_item(conn, item_seq: str, drug_name: str | None, item_id=None, a
     m = med[0]
     warnings = await conn.execute_query_dict(SQL_WARN, [item_seq])
     dur_items = await conn.execute_query_dict(SQL_DUR_ITEMS, [item_seq])
+    if not dur_items:
+        try:
+            dur_items = [dict(r, by_ingredient=True) for r in await conn.execute_query_dict(SQL_DUR_BY_INGR, [item_seq])]
+        except Exception:  # noqa: BLE001
+            dur_items = []
     flags = {}
     try:  # medicine_permit_flags 표가 아직 없거나 적재 전이면 구분 정보 없이 진행한다
         fl = await conn.execute_query_dict("SELECT rare_drug_yn, atc_code FROM medicine_permit_flags WHERE item_seq = $1", [item_seq])
@@ -96,7 +108,7 @@ async def _extra_seqs(conn, seqs: list[str], have: set[str]) -> list[str]:
 async def _build_guide(uid: int, document_id: uuid.UUID, other_meds: str | None, extra_seqs: list[str]):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2 AND owner_check IN ('CONFIRMED_AUTO','CONFIRMED_SELF')", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = await conn.execute_query_dict(SQL_ITEMS, [document_id])
@@ -142,6 +154,11 @@ async def _build_guide(uid: int, document_id: uuid.UUID, other_meds: str | None,
     except Exception:  # noqa: BLE001
         sex = None
     out["member_sex"] = sex
+    from app.services.sex_alert import sex_alerts
+    out["sex_alerts"] = sex_alerts(out.get("items", []), sex)
+    for a in out["sex_alerts"]:
+        out.setdefault("ask_professional", []).insert(0, {"question": f"{a['item_name']}: 여성에게 사용하지 않는 약으로 알려져 있어요. 처방이 맞는지 확인해 주세요.",
+                                                          "reason": "식약처 금기 정보에 여성에게 사용할 수 없다고 올라 있어요.", "level": "BAN"})
     if str(sex or "").upper() in ("M", "MALE"):
         for it in out.get("items", []):
             for d in it.get("dur_items", []):
@@ -189,7 +206,7 @@ async def _build_easy(uid: int, document_id: uuid.UUID, extra_seqs: list[str]):
     t0 = time.perf_counter()
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2 AND owner_check IN ('CONFIRMED_AUTO','CONFIRMED_SELF')", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = await conn.execute_query_dict(
@@ -262,7 +279,7 @@ async def post_schedule(uid: CurrentUserId, document_id: uuid.UUID, body: Schedu
 async def _build_schedule(uid: int, document_id: uuid.UUID, extra: list[dict], added_seqs: list[str]):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2 AND owner_check IN ('CONFIRMED_AUTO','CONFIRMED_SELF')", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = list(await conn.execute_query_dict(SQL_SCHEDULE_ITEMS, [document_id]))

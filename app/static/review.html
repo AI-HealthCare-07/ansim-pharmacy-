@@ -194,12 +194,14 @@ $("#go").onclick=async()=>{
     const f=new FormData();f.append("file",$("#file").files[0]);f.append("doc_type",dtype($("#dt").value,$("#file").files[0]));
     f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
     const u=await j(API+"/documents",{method:"POST",body:f});DOC=u.document_id;const t1=performance.now();
-    msg("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
-    await j(API+`/documents/${DOC}/structure`,{method:"POST"});const t2=performance.now();
+    msg("본인 서류인지 확인하는 중이에요…");
     const mv=await memberVerdict(DOC);
     if(mv==="DIFFERENT"){msg("");$("#go").disabled=false;msg("");document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
-    msg("");if(!(await askMine(mv,$("#msg")))){$("#go").disabled=false;document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
-    TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1)/1000).toFixed(1)}초`;
+    msg("");if(!(await askMine(mv,$("#msg"),DOC))){$("#go").disabled=false;document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
+    msg("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");const t1b=performance.now();
+    await j(API+`/documents/${DOC}/structure`,{method:"POST"});const t2=performance.now();
+    if((await memberVerdict(DOC))==="DIFFERENT"){msg("");$("#go").disabled=false;document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
+    TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1b)/1000).toFixed(1)}초`;
     const d0=await j(API+`/documents/${DOC}/items`);
     if(!(d0.items||[]).length&&(d0.diagnoses||[]).length){  // 진단서만 올린 경우: 약 목록이 없으니 처방전·복약설명서를 먼저 받는다
       PENDING_DX.push({id:DOC,date:d0.visit_date||null,dx:d0.diagnoses});savePending();DOC=null;
@@ -420,15 +422,16 @@ async function fillDxNotes(dx){
 const NOT_ME=`<div class="sent em notme"><b>다른 사람의 처방전·복약설명서·진단서로 보여요.</b><div class="note">이 서비스는 로그인한 회원 본인의 서류만 안내해요. 이 서류는 서비스 대상이 아니라서 안내서에 쓰지 않아요. 본인 서류인데 이 안내가 나왔다면 약사에게 문의해 주세요.</div></div>`;
 const memberVerdict=async id=>(await j(API+`/documents/${id}/member-check`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
 // 같은 이름·같은 출생 연도의 다른 사람일 수 있어서, 회원 정보와 맞아 보여도 본인이 한 번 확인한다
-function askMine(v,anchor){
+const ownerAnswer=async(id,m)=>{try{const r=await j(API+`/documents/${id}/owner-check`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({is_mine:m})});return r.owner_check!=="BLOCKED"}catch(e){return false}};
+function askMine(v,anchor,id){
   return new Promise(res=>{
     document.querySelectorAll(".askmine").forEach(x=>x.remove());
     const why=v==="SAME"?"서류에 적힌 이름과 출생 연도가 회원 정보와 같아요. 이름과 출생 연도가 같은 다른 분일 수도 있어서 한 번만 확인해 주세요.":"서류에서 이름이나 출생 연도를 확인하지 못했어요. 본인의 서류인지 확인해 주세요.";
     const box=document.createElement("div");box.className="sent em askmine";
     box.innerHTML=`<b>본인의 서류가 맞나요?</b><div class="note">${why}</div><button class="btn ok y">본인 서류예요</button><button class="btn sub n">아니에요</button>`;
     anchor.insertAdjacentElement("afterend",box);
-    box.querySelector(".y").onclick=()=>{box.remove();res(true)};
-    box.querySelector(".n").onclick=()=>{box.remove();res(false)};
+    box.querySelector(".y").onclick=async()=>{box.remove();res(await ownerAnswer(id,true))};
+    box.querySelector(".n").onclick=async()=>{box.remove();await ownerAnswer(id,false);res(false)};
   });
 }
 let SESS={doc:null,list:[]};
@@ -456,12 +459,14 @@ function openMoreDoc(g){
       const f=new FormData();f.append("file",$("#d2f").files[0]);f.append("doc_type",dtype($("#d2t").value,$("#d2f").files[0]));
       f.append("consent_document_processing","true");f.append("consent_health_sensitive","true");
       const u=await j(API+"/documents",{method:"POST",body:f});
-      m("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
-      const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
-      const d=await j(API+`/documents/${u.document_id}/items`);
+      m("본인 서류인지 확인하는 중이에요…");
       const mv2=await memberVerdict(u.document_id);
       if(mv2==="DIFFERENT"){m("");$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
-      m("");if(!(await askMine(mv2,$("#d2res")))){$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      m("");if(!(await askMine(mv2,$("#d2res"),u.document_id))){$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      m("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
+      const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
+      if((await memberVerdict(u.document_id))==="DIFFERENT"){m("");$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      const d=await j(API+`/documents/${u.document_id}/items`);
       const uRole=(d.items||[]).length?"RX":((d.diagnoses||[]).length?"DX":"NONE");
       const vs_=async id=>(await j(API+`/documents/${id}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
       const L=SESS.list;let who=await vs_(DOC);
@@ -544,14 +549,15 @@ async function openGuide(){try{
   const items=g.items.map(it=>{
     if(!it.dur_items.length)return `<div class="note"><b>${esc(it.item_name)}</b>: ${esc(it.dur_note||"")}</div>${dxSlot(it)}`;
     const full=it.dur_items.filter(d=>d.text||d.remark),bare=it.dur_items.filter(d=>!d.text&&!d.remark);
-    return `<div class="sent em"><b>${esc(it.item_name)}</b>${full.map(d=>`<div${d.muted?' class="dmuted"':""}><span class="tag orange">${esc(d.label)}</span>${d.text?" "+esc(d.text):""}${d.muted?' <span class="note">(남성 회원이라 참고용으로 회색 표시)</span>':""}${d.remark?'<div class="note">'+esc(d.remark)+"</div>":""}${refs(d.ref)}</div>`).join("")}${bare.length?`<div>${bare.map(d=>`<span class="tag orange">${esc(d.label)}</span>${refs(d.ref)}`).join(" ")}<div class="note">${esc(it.dur_no_text_note||"")}</div></div>`:""}</div>${dxSlot(it)}`}).join("");
+    return `<div class="sent em"><b>${esc(it.item_name)}</b>${full.map(d=>`<div${d.muted?' class="dmuted"':""}><span class="tag orange">${esc(d.label)}</span>${d.text?" "+esc(d.text):""}${d.muted?' <span class="note">(남성 회원이라 참고용으로 회색 표시)</span>':""}${d.by_ingredient?' <span class="note">(이 약 자체의 DUR 자료는 없어 같은 성분 제품의 자료를 보여요)</span>':""}${d.remark?'<div class="note">'+esc(d.remark)+"</div>":""}${refs(d.ref)}</div>`).join("")}${bare.length?`<div>${bare.map(d=>`<span class="tag orange">${esc(d.label)}</span>${refs(d.ref)}`).join(" ")}<div class="note">${esc(it.dur_no_text_note||"")}</div></div>`:""}</div>${dxSlot(it)}`}).join("");
+  const sx=(g.sex_alerts||[]).map(a=>`<div class="sent lvban"><span class="tag red">여성에게 사용하지 않는 약</span> <b>${esc(a.item_name)}</b><div>식약처 자료에 "${esc(a.statement)}"으로 올라 있어요. 여성 회원의 서류에 이 약이 있으니 처방이 맞는지 처방한 병원이나 약국에 꼭 확인해 주세요.</div>${a.exception?`<div class="note">예외: ${esc(a.exception)}</div>`:""}<div class="note">본인 서류가 맞는지, 약 이름을 잘못 읽은 것은 아닌지도 함께 확인해 주세요.</div></div>`).join("");
   const skipped=g.skipped.map(s=>`<div class="note"><b>${esc(s.drug_name)}</b>: ${esc(s.reason)}</div>`).join("");
   const tabs=g.items.map((it,i)=>`<button class="btn sub tab${i?"":" on"}" data-i="${i}">${esc(it.item_name)}${it.added?` (${esc(((EXTRA.find(x=>x.item_seq===it.item_seq)||{}).src)||"직접 추가")})`:""}</button>`).join("");
   const panes=g.items.map((it,i)=>`<div class="pane${i?" hide":""}" data-i="${i}"><div class="note">${esc(it.entp_name||"")} · 올리신 이름: ${esc(it.drug_name)}</div>${it.ingredient_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:""}${permitHtml(it)}</div>`).join("");
   const qs=g.ask_professional,qh=x=>`<div class="sent ${x.level==="BAN"?"lvban":x.level==="DUP"?"lvdup":x.level==="APR"?"lvapr":""}"><b>${esc(x.question)}</b><div class="note">${esc(x.reason)}</div></div>`;
   const excl=g.skipped.filter(x=>x.reason.includes("AI 안내")).length;
   $("#gd").innerHTML=`<div class="row"><button class="btn sub" id="backRv">← 뒤로</button><button class="btn" id="readIt">🔊 읽어 주기</button></div>
-    <h1>내 처방 약 주의사항과 안내</h1>
+    <h1>내 처방 약 주의사항과 안내</h1>${sx}
     <div class="emerg">응급 안내<div>${esc(g.emergency_notice)}</div>${em}${em?`<div class="note" style="margin-top:6px">약마다 허가 문서의 글 형식이 달라서 일부 약만 보여요. 여기에 없는 약도 같은 반응이 적혀 있을 수 있고, 없다고 더 안전하다는 뜻은 아니에요.</div>`:""}</div>
     ${riskBanner(g)}
     ${ask1}

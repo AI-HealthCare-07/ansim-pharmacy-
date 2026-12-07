@@ -118,7 +118,7 @@ async def _load_items(conn, document_id, extra_seqs: list[str] | None = None) ->
 async def create_session(uid: CurrentUserId, body: SessionIn):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2", [body.document_id, uid])
+        "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2 AND owner_check IN ('CONFIRMED_AUTO','CONFIRMED_SELF')", [body.document_id, uid])
     if not doc:
         return _err("NOT_FOUND", "문서를 찾을 수 없어요.")
     items = await _load_items(conn, body.document_id, body.extra_item_seqs)

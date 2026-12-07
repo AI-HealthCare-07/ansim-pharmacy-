@@ -38,7 +38,7 @@ def _err(status: int, code: str, message: str, **extra):
 async def _get_doc(conn, document_id, user_id: int):
     rows = await conn.execute_query_dict(
         "SELECT document_id, status, visit_date, diagnoses, storage_path, original_deleted_at, confirmed_at"
-        "  FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, user_id])
+        "  FROM documents WHERE document_id = $1 AND user_id = $2 AND owner_check IN ('CONFIRMED_AUTO','CONFIRMED_SELF')", [document_id, user_id])
     return rows[0] if rows else None
 
 

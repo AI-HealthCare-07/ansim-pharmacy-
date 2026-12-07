@@ -26,6 +26,8 @@ def check(client: httpx.Client, path: Path) -> None:
     r.raise_for_status()
     doc = r.json()["document_id"]
     t1 = time.perf_counter()
+    # 본인 확인 단계: 가상 시험 서류는 본인 것으로 답한다(서버가 다른 사람으로 판단하면 여기서 막힌다)
+    client.post(f"{BASE}/documents/{doc}/owner-check", json={"is_mine": True}).raise_for_status()
     rs = client.post(f"{BASE}/documents/{doc}/structure")
     if rs.status_code >= 400:
         raise RuntimeError(f"정리 단계 오류 {rs.status_code}: {rs.text[:300]}")

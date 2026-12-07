@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from tortoise import connections
 
-from app.apis.v1.document_routers import DEMO_USER_ID
+from app.dependencies.security import CurrentUserId
 from app.apis.v1.review_routers import medicine_status
 from app.services import easy_words
 from app.services.approval import approval_cats
@@ -93,10 +93,10 @@ async def _extra_seqs(conn, seqs: list[str], have: set[str]) -> list[str]:
     return out
 
 
-async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seqs: list[str]):
+async def _build_guide(uid: int, document_id: uuid.UUID, other_meds: str | None, extra_seqs: list[str]):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, DEMO_USER_ID])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = await conn.execute_query_dict(SQL_ITEMS, [document_id])
@@ -137,7 +137,7 @@ async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seq
     out = {"document_id": str(document_id), **assemble_guide(items, pairs, skipped, other_meds if other_meds in ("yes", "no", "later") else None, (await load_dups(conn, seqs)) + [{"kind": "SAMEDRUG", "seqs": [q], "label": None} for q in same_rx])}
     # 회원 성별이 남성(M)으로 등록돼 있으면 임부 금기 항목은 지우지 않고 회색(muted)으로 표시한다. 성별이 비어 있거나 여성이면 그대로 둔다.
     try:
-        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [uid])
         sex = (u[0]["gender"] if u else None)
     except Exception:  # noqa: BLE001
         sex = None
@@ -151,14 +151,14 @@ async def _build_guide(document_id: uuid.UUID, other_meds: str | None, extra_seq
 
 
 @guide_router.get("/{document_id}/guide")
-async def get_guide(document_id: uuid.UUID, other_meds: str | None = None):
-    return await _build_guide(document_id, other_meds, [])
+async def get_guide(uid: CurrentUserId, document_id: uuid.UUID, other_meds: str | None = None):
+    return await _build_guide(uid, document_id, other_meds, [])
 
 
 @guide_router.post("/{document_id}/guide")
-async def post_guide(document_id: uuid.UUID, body: GuideBody):
+async def post_guide(uid: CurrentUserId, document_id: uuid.UUID, body: GuideBody):
     """다른 약을 직접 추가한 경우: 추가한 약(번호만)을 저장하지 않고 이번 안내서에만 넣어 조립한다."""
-    return await _build_guide(document_id, body.other_meds, body.extra_item_seqs)
+    return await _build_guide(uid, document_id, body.other_meds, body.extra_item_seqs)
 
 
 EASY_TYPES = ("ADVERSE", "CAUTION", "CONTRAINDICATION", "DAILY_LIFE")
@@ -171,8 +171,8 @@ def _clip(text: str, limit: int) -> str:
 
 
 @guide_router.get("/{document_id}/guide/easy")
-async def get_guide_easy(document_id: uuid.UUID):
-    return await _build_easy(document_id, [])
+async def get_guide_easy(uid: CurrentUserId, document_id: uuid.UUID):
+    return await _build_easy(uid, document_id, [])
 
 
 class EasyBody(BaseModel):
@@ -180,16 +180,16 @@ class EasyBody(BaseModel):
 
 
 @guide_router.post("/{document_id}/guide/easy")
-async def post_guide_easy(document_id: uuid.UUID, body: EasyBody):
-    return await _build_easy(document_id, body.extra_item_seqs)
+async def post_guide_easy(uid: CurrentUserId, document_id: uuid.UUID, body: EasyBody):
+    return await _build_easy(uid, document_id, body.extra_item_seqs)
 
 
-async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
+async def _build_easy(uid: int, document_id: uuid.UUID, extra_seqs: list[str]):
     """안내서 '쉬운 약 설명'(AI 작성): 허가 원문을 약마다 쓰임·먹는 법·주의 3줄로 쉽게 옮긴다. 실패하면 available=false."""
     t0 = time.perf_counter()
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, DEMO_USER_ID])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = await conn.execute_query_dict(
@@ -200,7 +200,7 @@ async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
     have = {r["item_seq"] for r in rows}
     rows += [{"item_seq": q, "drug_name": None, "timing_text": None} for q in await _extra_seqs(conn, extra_seqs, have)]
     try:
-        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [DEMO_USER_ID])
+        u = await conn.execute_query_dict("SELECT gender FROM users WHERE user_id = $1", [uid])
         male = bool(u) and str(u[0]["gender"] or "").upper() in ("M", "MALE")
     except Exception:  # noqa: BLE001
         male = False
@@ -243,9 +243,9 @@ async def _build_easy(document_id: uuid.UUID, extra_seqs: list[str]):
 
 
 @guide_router.get("/{document_id}/schedule")
-async def get_schedule(document_id: uuid.UUID):
+async def get_schedule(uid: CurrentUserId, document_id: uuid.UUID):
     """복약 시간표(규칙만, 저장 없음). AI 안내를 받지 않기로 한 약도 시간표에는 들어간다(D-14)."""
-    return await _build_schedule(document_id, [], [])
+    return await _build_schedule(uid, document_id, [], [])
 
 
 class ScheduleBody(BaseModel):
@@ -254,15 +254,15 @@ class ScheduleBody(BaseModel):
 
 
 @guide_router.post("/{document_id}/schedule")
-async def post_schedule(document_id: uuid.UUID, body: ScheduleBody):
+async def post_schedule(uid: CurrentUserId, document_id: uuid.UUID, body: ScheduleBody):
     """합친 서류의 약 중 처방전·약봉투의 약은 그 서류의 복용 시간으로 시간표에 넣는다(진료기록의 과거 약은 넣지 않는다)."""
-    return await _build_schedule(document_id, body.extra[:8], body.added_seqs[:20])
+    return await _build_schedule(uid, document_id, body.extra[:8], body.added_seqs[:20])
 
 
-async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs: list[str]):
+async def _build_schedule(uid: int, document_id: uuid.UUID, extra: list[dict], added_seqs: list[str]):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, DEMO_USER_ID])
+        "SELECT status FROM documents WHERE document_id = $1 AND user_id = $2", [document_id, uid])
     if not doc:
         return JSONResponse(status_code=404, content={"error_code": "NOT_FOUND", "message": "문서를 찾을 수 없어요."})
     rows = list(await conn.execute_query_dict(SQL_SCHEDULE_ITEMS, [document_id]))
@@ -276,7 +276,7 @@ async def _build_schedule(document_id: uuid.UUID, extra: list[dict], added_seqs:
             continue
         pick = {q for q in (e.get("item_seqs") or [])[:20] if SEQ_RE.match(str(q))}
         meta = await conn.execute_query_dict(
-            "SELECT doc_type FROM documents WHERE document_id = $1 AND user_id = $2", [did, DEMO_USER_ID])
+            "SELECT doc_type FROM documents WHERE document_id = $1 AND user_id = $2", [did, uid])
         if not meta or not pick:
             continue
         if meta[0]["doc_type"] == "MEDICAL_RECORD_PDF":
@@ -355,7 +355,7 @@ class DxNotesBody(BaseModel):
 
 
 @guide_router.post("/guide/dx-notes")
-async def dx_notes(body: DxNotesBody):
+async def dx_notes(uid: CurrentUserId, body: DxNotesBody):
     """서류에 적힌 병명과 관련된 주의·금기 문장을 약의 허가 문서 원문에서 찾아 그대로 돌려준다(판단·해석 없음)."""
     from app.services.dx_notes import clean_name, keywords_for
     seqs = [q for q in body.item_seqs[:20] if SEQ_RE.match(q or "")]
@@ -394,7 +394,7 @@ async def dx_notes(body: DxNotesBody):
 
 
 @guide_router.post("/guide/dx-match")
-async def dx_match(body: DxNotesBody):
+async def dx_match(uid: CurrentUserId, body: DxNotesBody):
     """서류의 병명이 각 약의 허가 효능·효과 원문에 있는지 찾아 그대로 보여 준다(적합 판단 없음, 근거 없으면 약사 확인)."""
     from app.services.dx_match import core_terms, efficacy_sentences
     seqs = [q for q in body.item_seqs[:20] if SEQ_RE.match(q or "")]

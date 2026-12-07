@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from tortoise import connections
 
-from app.apis.v1.document_routers import DEMO_USER_ID
+from app.dependencies.security import CurrentUserId
 from app.services import easy_words, retrieval
 AI_EASY_CODES = {"GEN-DROWSY", "GEN-SIDEEFF", "GEN-PREG"}
 from app.services.dup_check import load_dups
@@ -115,10 +115,10 @@ async def _load_items(conn, document_id, extra_seqs: list[str] | None = None) ->
 
 
 @chat_router.post("/sessions", status_code=201)
-async def create_session(body: SessionIn):
+async def create_session(uid: CurrentUserId, body: SessionIn):
     conn = connections.get("default")
     doc = await conn.execute_query_dict(
-        "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2", [body.document_id, DEMO_USER_ID])
+        "SELECT diagnoses FROM documents WHERE document_id = $1 AND user_id = $2", [body.document_id, uid])
     if not doc:
         return _err("NOT_FOUND", "문서를 찾을 수 없어요.")
     items = await _load_items(conn, body.document_id, body.extra_item_seqs)
@@ -137,7 +137,7 @@ async def create_session(body: SessionIn):
     row = await conn.execute_query_dict(
         "INSERT INTO chat_sessions (user_id, document_id, context_snapshot, recommended_presets) "
         "VALUES ($1, $2, $3::jsonb, $4::text[]) RETURNING session_id",
-        [DEMO_USER_ID, body.document_id, json.dumps(snap, ensure_ascii=False), shown])
+        [uid, body.document_id, json.dumps(snap, ensure_ascii=False), shown])
     cut = lambda ps: [{k: p[k] for k in ("preset_code", "category", "question_text")} for p in ps]  # noqa: E731
     skipped, skipped_note = await _skipped_note(conn, body.document_id)
     return {"session_id": str(row[0]["session_id"]), "context": snap, "disclaimer": DISCLAIMER, "skipped_note": skipped_note,
@@ -145,12 +145,12 @@ async def create_session(body: SessionIn):
 
 
 @chat_router.post("/sessions/{session_id}/messages")
-async def post_message(session_id: uuid.UUID, body: MessageIn):
+async def post_message(uid: CurrentUserId, session_id: uuid.UUID, body: MessageIn):
     import time
     _t0 = time.perf_counter()
     conn = connections.get("default")
     ses = await conn.execute_query_dict(
-        "SELECT document_id FROM chat_sessions WHERE session_id = $1 AND user_id = $2", [session_id, DEMO_USER_ID])
+        "SELECT document_id FROM chat_sessions WHERE session_id = $1 AND user_id = $2", [session_id, uid])
     if not ses:
         return _err("NOT_FOUND", "대화방을 찾을 수 없어요.")
     items = await _load_items(conn, ses[0]["document_id"], body.extra_item_seqs)

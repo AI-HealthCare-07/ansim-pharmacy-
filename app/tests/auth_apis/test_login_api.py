@@ -12,9 +12,8 @@ class TestLoginAPI(TestCase):
             "email": "login_test@example.com",
             "password": "Password123!",
             "name": "로그인테스터",
-            "gender": "FEMALE",
+            "gender": "F",
             "birth_date": "1995-05-05",
-            "phone_number": "01011112222",
         }
         login_data = {"email": "login_test@example.com", "password": "Password123!"}
 
@@ -35,3 +34,22 @@ class TestLoginAPI(TestCase):
 
         # AuthService.authenticate 에서 실패 시 HTTP_400_BAD_REQUEST 발생
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    async def test_login_wrong_password_and_logout(self):
+        signup_data = {
+            "email": "logout_test@example.com",
+            "password": "Password123!",
+            "name": "로그아웃테스터",
+            "gender": "M",
+            "birth_date": "1960-03-03",
+        }
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            await client.post("/api/v1/auth/signup", json=signup_data)
+            bad = await client.post("/api/v1/auth/login", json={"email": signup_data["email"], "password": "Wrong123!"})
+            assert bad.status_code == status.HTTP_400_BAD_REQUEST
+            # 이메일은 대소문자를 가리지 않는다
+            ok = await client.post("/api/v1/auth/login", json={"email": "LOGOUT_test@example.com", "password": "Password123!"})
+            assert ok.status_code == status.HTTP_200_OK
+            out = await client.post("/api/v1/auth/logout")
+        assert out.status_code == status.HTTP_200_OK
+        assert any("refresh_token" in h for h in out.headers.get_list("set-cookie"))

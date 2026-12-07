@@ -53,8 +53,30 @@ label{display:block;margin:6px 0}input[type=text]{width:100%;padding:9px;border:
 .tag.red{background:#FFD3C7;color:#4a1a0d}.tag.orange{background:#FFE6C2;color:#4a2f0d}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}.btn.tab.on{background:var(--main);border-color:var(--main);font-weight:600}
 table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table.sch td{border:1px solid #d0d7de;padding:8px;vertical-align:top;text-align:left}table.sch th{background:#f3f6fa}input.tm{font-size:16px;min-height:36px}
+#authBox{display:none}body.out #authBox{display:block}
+body.out main>*:not(h1):not(#authBox){display:none!important}
+#authBox label{display:block;margin:8px 0 2px;font-weight:600}
+#authBox input,#authBox select{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--mqin);color:var(--ink)}
+#authErr{color:#c0392b;min-height:1.4em;margin:6px 0}
+#memberBar .lo{float:right;margin:0;padding:4px 12px;font-size:14px}
 </style></head><body><main>
 <h1>처방전 약 확인</h1>
+<div id="authBox" class="card">
+  <div class="tabs"><button class="btn tab on" id="tabIn" type="button">로그인</button><button class="btn tab sub" id="tabUp" type="button">가입</button></div>
+  <p class="note" id="authNote">서류와 기록은 내 계정에서만 보여요.</p>
+  <form id="authForm" autocomplete="on">
+    <label for="aEmail">이메일</label><input id="aEmail" type="email" autocomplete="username" required maxlength="40">
+    <label for="aPw">비밀번호</label><input id="aPw" type="password" autocomplete="current-password" required minlength="8">
+    <div id="upOnly" style="display:none">
+      <p class="note">8자 이상, 대문자·소문자·숫자·특수문자를 각각 하나 이상 넣어 주세요.</p>
+      <label for="aName">이름</label><input id="aName" maxlength="20" autocomplete="name">
+      <label for="aSex">성별</label><select id="aSex"><option value="F">여성</option><option value="M">남성</option><option value="OTHER">기타</option></select>
+      <label for="aBirth">생년월일 <span class="note">(출생 연도만 저장해요 · 만 14세 이상)</span></label><input id="aBirth" type="date">
+    </div>
+    <div id="authErr" role="alert"></div>
+    <button class="btn" id="authGo" type="submit">로그인</button>
+  </form>
+</div>
 <div id="memberBar" class="note"></div>
 <p class="note">약사법에 따라 최종 확인은 약사가 해요. 이 화면은 연구·시연용이며 가상 서류(처방전·약봉투·진단서)만 올려 주세요.</p>
 
@@ -83,9 +105,32 @@ table.sch{border-collapse:collapse;width:100%;min-width:520px}table.sch th,table
 
 <script>
 const API="/api/v1";let DOC=null;
-(async()=>{try{const m=await (await fetch(API+"/documents/member-info")).json();
+// ---- 로그인 상태: 액세스 토큰(30분)은 이 탭에만 두고, 만료되면 쿠키의 리프레시 토큰(14일)으로 다시 받는다 ----
+let AT=null;try{AT=sessionStorage.getItem("at")}catch(e){}
+function setAT(t){AT=t;try{t?sessionStorage.setItem("at",t):sessionStorage.removeItem("at")}catch(e){}}
+async function refreshAT(){try{const r=await fetch(API+"/auth/token/refresh",{credentials:"same-origin"});if(!r.ok){setAT(null);return false}setAT((await r.json()).access_token);return true}catch(e){return false}}
+function showAuth(note){document.body.classList.add("out");if(note)document.getElementById("authNote").textContent=note}
+async function apiFetch(url,opt){
+  const go=()=>{const o={...(opt||{}),headers:{...((opt||{}).headers||{})}};if(AT)o.headers.Authorization="Bearer "+AT;return fetch(url,o)};
+  let r=await go();
+  if(r.status===401&&!url.includes("/auth/")){if(await refreshAT())r=await go();else showAuth("로그인이 필요해요. 다시 로그인해 주세요.")}
+  return r}
+function authMsg(b,st){if(b&&typeof b.detail==="string")return b.detail;if(b&&b.message)return b.message;if(b&&Array.isArray(b.detail)&&b.detail[0]&&b.detail[0].msg)return String(b.detail[0].msg).replace(/^Value error, /,"");return "입력을 확인해 주세요 ("+st+")"}
+let UP=false;
+function authMode(up){UP=up;$("#upOnly").style.display=up?"block":"none";$("#authGo").textContent=up?"가입하고 시작":"로그인";$("#tabIn").classList.toggle("sub",up);$("#tabUp").classList.toggle("sub",!up);$("#aPw").autocomplete=up?"new-password":"current-password";$("#authErr").textContent=""}
+async function authSubmit(ev){ev.preventDefault();const err=$("#authErr");err.textContent="";const email=$("#aEmail").value.trim(),password=$("#aPw").value;$("#authGo").disabled=true;
+  try{
+    if(UP){const r=await fetch(API+"/auth/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password,name:$("#aName").value.trim(),gender:$("#aSex").value,birth_date:$("#aBirth").value})});
+      if(!r.ok){err.textContent=authMsg(await r.json().catch(()=>({})),r.status);return}}
+    const r=await fetch(API+"/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password}),credentials:"same-origin"});
+    const b=await r.json().catch(()=>({}));if(!r.ok){err.textContent=authMsg(b,r.status);return}
+    setAT(b.access_token);location.reload()
+  }catch(e){err.textContent="연결할 수 없어요. 잠시 뒤 다시 해 보세요."}finally{$("#authGo").disabled=false}}
+async function logout(){try{await fetch(API+"/auth/logout",{method:"POST",credentials:"same-origin"})}catch(e){}setAT(null);try{sessionStorage.clear()}catch(e){}location.reload()}
+document.addEventListener("DOMContentLoaded",()=>{$("#tabIn").onclick=()=>authMode(false);$("#tabUp").onclick=()=>authMode(true);$("#authForm").onsubmit=authSubmit});
+(async()=>{try{const mr=await apiFetch(API+"/documents/member-info");if(!mr.ok){if(mr.status===401)showAuth();return}const m=await mr.json();
   const sex=m.gender_label||"확인 안 됨";
-  document.getElementById("memberBar").innerHTML=`<b>로그인 회원</b> ${esc(m.name||"")}님 · <b>${esc(sex)}</b>${m.birth_year?` · ${esc(String(m.birth_year))}년생`:""}${sex==="남성"?" · 임부 금기 항목은 회색으로 표시돼요":""}`}catch(e){}})();
+  document.getElementById("memberBar").innerHTML=`<button class="btn sub lo" type="button" onclick="logout()">로그아웃</button><b>로그인 회원</b> ${esc(m.name||"")}님${m.email_masked?` (${esc(m.email_masked)})`:""} · <b>${esc(sex)}</b>${m.birth_year?` · ${esc(String(m.birth_year))}년생`:""}${sex==="남성"?" · 임부 금기 항목은 회색으로 표시돼요":""}`}catch(e){}})();
 const NFC={};
 function refreshVisitQs(){const b=document.getElementById("vqBox");if(!b||!window.__vq)return;const {qs,qh}=window.__vq;let ex=[];
   try{ex=(JSON.parse(sessionStorage.getItem("myQs:"+DOC)||"[]")||[]).filter(x=>typeof x==="string"&&NF_RX.test(x)).map(x=>({question:x,reason:"직접 입력한 이름을 이 서비스에서 찾지 못했어요."}))}catch(e){}
@@ -106,7 +151,7 @@ const esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const msg=t=>$("#msg").textContent=t;
 const dtype=(v,f)=>v==="MEDICAL_RECORD_PDF"&&f&&f.type!=="application/pdf"&&!/\.pdf$/i.test(f.name||"")?"OTHER":v;  // 진단서·진료내역은 사진이면 글자 읽기, PDF면 표 읽기로 자동 구분
 
-async function j(url,opt){const r=await fetch(url,opt);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||("오류 "+r.status));return b}
+async function j(url,opt){const r=await apiFetch(url,opt);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||(r.status>=500?"서비스에 문제가 있어요. 잠시 뒤 다시 시도해 주세요.":"오류 "+r.status));return b}
 function ready(){$("#go").disabled=!($("#file").files.length&&$("#c1").checked&&$("#c2").checked)}
 ["#file","#c1","#c2"].forEach(s=>$(s).addEventListener("change",ready));
 
@@ -118,7 +163,9 @@ $("#go").onclick=async()=>{
     const u=await j(API+"/documents",{method:"POST",body:f});DOC=u.document_id;const t1=performance.now();
     msg("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
     await j(API+`/documents/${DOC}/structure`,{method:"POST"});const t2=performance.now();
-    if(await memberVerdict(DOC)==="DIFFERENT"){msg("");$("#go").disabled=false;msg("");document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
+    const mv=await memberVerdict(DOC);
+    if(mv==="DIFFERENT"){msg("");$("#go").disabled=false;msg("");document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
+    msg("");if(!(await askMine(mv,$("#msg")))){$("#go").disabled=false;document.querySelectorAll(".notme").forEach(x=>x.remove());$("#msg").insertAdjacentHTML("afterend",NOT_ME);DOC=null;return}
     TIMING=` · 글자 읽기 ${((t1-t0)/1000).toFixed(1)}초 · 정리와 약 연결 ${((t2-t1)/1000).toFixed(1)}초`;
     const d0=await j(API+`/documents/${DOC}/items`);
     if(!(d0.items||[]).length&&(d0.diagnoses||[]).length){  // 진단서만 올린 경우: 약 목록이 없으니 처방전·복약설명서를 먼저 받는다
@@ -339,6 +386,18 @@ async function fillDxNotes(dx){
 }
 const NOT_ME=`<div class="sent em notme"><b>다른 사람의 처방전·복약설명서·진단서로 보여요.</b><div class="note">이 서비스는 로그인한 회원 본인의 서류만 안내해요. 이 서류는 서비스 대상이 아니라서 안내서에 쓰지 않아요. 본인 서류인데 이 안내가 나왔다면 약사에게 문의해 주세요.</div></div>`;
 const memberVerdict=async id=>(await j(API+`/documents/${id}/member-check`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
+// 같은 이름·같은 출생 연도의 다른 사람일 수 있어서, 회원 정보와 맞아 보여도 본인이 한 번 확인한다
+function askMine(v,anchor){
+  return new Promise(res=>{
+    document.querySelectorAll(".askmine").forEach(x=>x.remove());
+    const why=v==="SAME"?"서류에 적힌 이름과 출생 연도가 회원 정보와 같아요. 이름과 출생 연도가 같은 다른 분일 수도 있어서 한 번만 확인해 주세요.":"서류에서 이름이나 출생 연도를 확인하지 못했어요. 본인의 서류인지 확인해 주세요.";
+    const box=document.createElement("div");box.className="sent em askmine";
+    box.innerHTML=`<b>본인의 서류가 맞나요?</b><div class="note">${why}</div><button class="btn ok y">본인 서류예요</button><button class="btn sub n">아니에요</button>`;
+    anchor.insertAdjacentElement("afterend",box);
+    box.querySelector(".y").onclick=()=>{box.remove();res(true)};
+    box.querySelector(".n").onclick=()=>{box.remove();res(false)};
+  });
+}
 let SESS={doc:null,list:[]};
 async function switchTo(u){  // 본인이 고른 서류로 새 안내서를 시작한다
   DOC=u.document_id;EXTRA=[];DXS=[];SESS={doc:DOC,list:[]};
@@ -367,7 +426,9 @@ function openMoreDoc(g){
       m("글자를 읽고 약을 찾는 중이에요. 잠시만 기다려 주세요…");
       const st=await j(API+`/documents/${u.document_id}/structure`,{method:"POST"});
       const d=await j(API+`/documents/${u.document_id}/items`);
-      if(await memberVerdict(u.document_id)==="DIFFERENT"){m("");$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      const mv2=await memberVerdict(u.document_id);
+      if(mv2==="DIFFERENT"){m("");$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
+      m("");if(!(await askMine(mv2,$("#d2res")))){$("#d2res").innerHTML=NOT_ME;$("#d2go").disabled=false;$("#d2go").textContent="글자 읽기 시작";return}
       const uRole=(d.items||[]).length?"RX":((d.diagnoses||[]).length?"DX":"NONE");
       const vs_=async id=>(await j(API+`/documents/${id}/same-person/${u.document_id}`).catch(()=>({verdict:"UNKNOWN"}))).verdict;
       const L=SESS.list;let who=await vs_(DOC);

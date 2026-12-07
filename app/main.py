@@ -15,6 +15,35 @@ initialize_tortoise(app)
 app.include_router(v1_routers)
 
 
+def _register_db_handlers() -> None:
+    """DB가 꺼져 있을 때 "오류 500" 대신 점검 안내를 보여 준다(원인은 로그에 남긴다)."""
+    import logging
+
+    from app.services.ai_errors import DB_UNAVAILABLE
+
+    async def _db_down(request: Request, exc: Exception):
+        logging.getLogger(__name__).error("DB 연결 실패: %s: %s", type(exc).__name__, exc)
+        return JSONResponse(status_code=DB_UNAVAILABLE.status,
+                            content={"error_code": DB_UNAVAILABLE.code, "message": DB_UNAVAILABLE.message})
+
+    classes: list[type[Exception]] = [ConnectionRefusedError]
+    try:
+        from asyncpg.exceptions import PostgresConnectionError
+        classes.append(PostgresConnectionError)
+    except ImportError:
+        pass
+    try:
+        from tortoise.exceptions import OperationalError
+        classes.append(OperationalError)
+    except ImportError:
+        pass
+    for cls in classes:
+        app.add_exception_handler(cls, _db_down)
+
+
+_register_db_handlers()
+
+
 @app.on_event("startup")
 async def warm_embedding_model():
     """직접 물어보기의 첫 질문이 느리지 않게, 서버가 켜질 때 모델을 미리 올려 둔다(실패해도 서버는 계속 켜진다)."""

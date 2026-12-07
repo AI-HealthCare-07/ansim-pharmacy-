@@ -13,9 +13,8 @@ class TestUserMeApis(TestCase):
             "email": email,
             "password": "Password123!",
             "name": "내정보테스터",
-            "gender": "FEMALE",
+            "gender": "F",
             "birth_date": "1992-02-02",
-            "phone_number": "01055556666",
         }
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             await client.post("/api/v1/auth/signup", json=signup_data)
@@ -37,9 +36,8 @@ class TestUserMeApis(TestCase):
             "email": email,
             "password": "Password123!",
             "name": "수정전",
-            "gender": "MALE",
+            "gender": "M",
             "birth_date": "1990-10-10",
-            "phone_number": "01077778888",
         }
         update_data = {"name": "수정후"}
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

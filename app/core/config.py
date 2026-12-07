@@ -33,7 +33,10 @@ class Config(BaseSettings):
 
     COOKIE_DOMAIN: str = "localhost"
 
+    # "jwt": 로그인한 회원의 토큰으로 사용자를 확인(기본). "demo": 고정 사용자(user_id=1)로 동작하는 12/4 시연 모드
+    AUTH_MODE: str = "jwt"
+
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 14 * 24 * 60
     JWT_LEEWAY: int = 5

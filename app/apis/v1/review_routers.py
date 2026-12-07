@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from tortoise import connections
 from tortoise.transactions import in_transaction
 
-from app.apis.v1.document_routers import DEMO_USER_ID
+from app.dependencies.security import CurrentUserId
 from app.services.documents import UPLOAD_ROOT
 from app.services.inactive_status import official_status
 from app.services.ingredient_status import decide, describe_dur_direct, describe_kind
@@ -83,9 +83,9 @@ def _user_words(text: str) -> str:
 
 # ---------------------------------------------------------------- D3
 @review_router.get("/{document_id}/items")
-async def list_items(document_id: uuid.UUID):
+async def list_items(uid: CurrentUserId, document_id: uuid.UUID):
     conn = connections.get("default")
-    doc = await _get_doc(conn, document_id, DEMO_USER_ID)
+    doc = await _get_doc(conn, document_id, uid)
     if doc is None:
         return _err(404, "NOT_FOUND", "문서를 찾을 수 없어요.")
     items = await conn.execute_query_dict(SQL_SELECT_ITEMS, [document_id])
@@ -122,13 +122,13 @@ class ItemPatch(BaseModel):
 
 
 @review_router.patch("/{document_id}/items/{item_id}")
-async def patch_item(document_id: uuid.UUID, item_id: int, body: ItemPatch):
+async def patch_item(uid: CurrentUserId, document_id: uuid.UUID, item_id: int, body: ItemPatch):
     if body.matched_item_seq and body.unknown:
         return _err(400, "INVALID_REQUEST", "약 선택과 '잘 모르겠어요'는 함께 보낼 수 없어요.")
     if not (body.matched_item_seq or body.unknown or body.ai_excluded is not None):
         return _err(400, "INVALID_REQUEST", "바꿀 내용이 없어요.")
     conn = connections.get("default")
-    doc = await _get_doc(conn, document_id, DEMO_USER_ID)
+    doc = await _get_doc(conn, document_id, uid)
     if doc is None:
         return _err(404, "NOT_FOUND", "문서를 찾을 수 없어요.")
     if doc["status"] not in EDITABLE:
@@ -173,13 +173,13 @@ async def patch_item(document_id: uuid.UUID, item_id: int, body: ItemPatch):
 
 # ---------------------------------------------------------------- D4-2 (다시 읽기)
 @review_router.post("/{document_id}/items/{item_id}/reread")
-async def reread_item(document_id: uuid.UUID, item_id: int):
+async def reread_item(uid: CurrentUserId, document_id: uuid.UUID, item_id: int):
     """[잘 모르겠어요] 전에 같은 사진을 한 번 더 읽어 본다. 자동 확인 규칙으로 찾으면 AUTO로 확정한다(2026-11-30 결정)."""
     import asyncio
     from app.services.ocr import get_engine
 
     conn = connections.get("default")
-    doc = await _get_doc(conn, document_id, DEMO_USER_ID)
+    doc = await _get_doc(conn, document_id, uid)
     if doc is None:
         return _err(404, "NOT_FOUND", "문서를 찾을 수 없어요.")
     if doc["status"] not in EDITABLE:
@@ -227,7 +227,7 @@ async def reread_item(document_id: uuid.UUID, item_id: int):
 
 # ---------------------------------------------------------------- R1
 @drug_router.get("/search")
-async def search_drugs(q: str = Query(..., min_length=2, max_length=60)):
+async def search_drugs(uid: CurrentUserId, q: str = Query(..., min_length=2, max_length=60)):
     conn = connections.get("default")
     rows = await conn.execute_query_dict(SQL_NAME, [q.strip()])
     if not rows:  # 성분명으로 찾기(예: 디멘히드리네이트 -> 보나링에이정(디멘히드리네이트))
@@ -247,10 +247,10 @@ async def search_drugs(q: str = Query(..., min_length=2, max_length=60)):
 
 # ---------------------------------------------------------------- D6
 @review_router.put("/{document_id}/confirmation")
-async def confirm_document(document_id: uuid.UUID):
+async def confirm_document(uid: CurrentUserId, document_id: uuid.UUID):
     """[확인 완료]: 모든 약이 결정된 문서만 확정하고, 원본 파일과 OCR 원문을 즉시 지운다(D-03)."""
     async with in_transaction() as conn:
-        doc = await _get_doc(conn, document_id, DEMO_USER_ID)
+        doc = await _get_doc(conn, document_id, uid)
         if doc is None:
             return _err(404, "NOT_FOUND", "문서를 찾을 수 없어요.")
         if doc["status"] == "CONFIRMED":

@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, EmailStr, Field
 
 from app.models.users import Gender
-from app.core.validators import validate_birthday, validate_password, validate_phone_number
+from app.core.validators import validate_birthday, validate_password
 
 
 class SignUpRequest(BaseModel):
@@ -16,7 +16,6 @@ class SignUpRequest(BaseModel):
     name: Annotated[str, Field(max_length=20)]
     gender: Gender
     birth_date: Annotated[date, AfterValidator(validate_birthday)]
-    phone_number: Annotated[str, AfterValidator(validate_phone_number)]
 
 
 class LoginRequest(BaseModel):

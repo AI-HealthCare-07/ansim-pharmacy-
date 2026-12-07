@@ -12,9 +12,8 @@ class TestJWTTokenRefreshAPI(TestCase):
             "email": "refresh@example.com",
             "password": "Password123!",
             "name": "리프레시테스터",
-            "gender": "MALE",
+            "gender": "M",
             "birth_date": "1990-01-01",
-            "phone_number": "01099998888",
         }
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             await client.post("/api/v1/auth/signup", json=signup_data)

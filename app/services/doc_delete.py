@@ -45,3 +45,20 @@ async def withdraw_health_consent(uid: int) -> int:
         paths = (rows[0]["p"] if rows else None) or []
     _unlink(paths)
     return int(n)
+
+
+async def withdraw_user(uid: int) -> bool:
+    """회원 탈퇴: 회원 정보와 모든 기록을 지운다(fn_withdraw_user). 회원이 없으면 False."""
+    from tortoise.transactions import in_transaction
+    pepper = _pepper()
+    try:
+        async with in_transaction() as tx:
+            await tx.execute_query_dict("SELECT set_config('app.hash_pepper', $1, true)", [pepper])
+            rows = await tx.execute_query_dict("SELECT fn_withdraw_user($1) AS p", [uid])
+            paths = (rows[0]["p"] if rows else None) or []
+    except Exception as e:  # noqa: BLE001
+        if "USER_NOT_FOUND" in str(e):
+            return False
+        raise
+    _unlink(paths)
+    return True

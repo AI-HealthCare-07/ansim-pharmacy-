@@ -48,3 +48,8 @@ async def confirm(req: ConfirmRequest):
         return verify_demo.confirm(req.verify_id, req.code, req.approve, req.ipin_id, req.ipin_password)
     except verify_demo.VerifyError as e:
         return _err(e.code, e.message, e.status)
+
+
+@verify_router.get("/mode")
+async def mode():
+    return {"demo": _enabled()}

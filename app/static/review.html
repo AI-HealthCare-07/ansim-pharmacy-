@@ -73,6 +73,12 @@ body.out main>*:not(h1):not(#authBox){display:none!important}
       <label for="aSex">성별</label><select id="aSex"><option value="F">여성</option><option value="M">남성</option><option value="OTHER">기타</option></select>
       <label for="aBirth">생년월일 <span class="note">(출생 연도만 저장해요 · 만 14세 이상)</span></label><input id="aBirth" type="date">
     </div>
+    <div id="vBox" style="display:none;border:2px dashed #b9770e;border-radius:10px;padding:10px;margin:10px 0">
+      <b>본인확인 <span style="color:#b9770e">시연용 · 실제 본인확인이 아닙니다</span></b>
+      <div class="tabs"><button class="btn tab sub" type="button" data-vm="phone">휴대폰</button><button class="btn tab sub" type="button" data-vm="card">카드</button><button class="btn tab sub" type="button" data-vm="ipin">아이핀</button></div>
+      <div id="vBody" class="note">방법을 골라 주세요.</div>
+      <div id="vMsg" role="alert" style="min-height:1.4em"></div>
+    </div>
     <div id="authErr" role="alert"></div>
     <button class="btn" id="authGo" type="submit">로그인</button>
   </form>
@@ -117,7 +123,7 @@ async function apiFetch(url,opt){
   return r}
 function authMsg(b,st){if(b&&typeof b.detail==="string")return b.detail;if(b&&b.message)return b.message;if(b&&Array.isArray(b.detail)&&b.detail[0]&&b.detail[0].msg)return String(b.detail[0].msg).replace(/^Value error, /,"");return "입력을 확인해 주세요 ("+st+")"}
 let UP=false;
-function authMode(up){UP=up;$("#upOnly").style.display=up?"block":"none";$("#authGo").textContent=up?"가입하고 시작":"로그인";$("#tabIn").classList.toggle("sub",up);$("#tabUp").classList.toggle("sub",!up);$("#aPw").autocomplete=up?"new-password":"current-password";$("#authErr").textContent=""}
+function authMode(up){UP=up;$("#upOnly").style.display=up?"block":"none";$("#authGo").textContent=up?"가입하고 시작":"로그인";$("#tabIn").classList.toggle("sub",up);$("#tabUp").classList.toggle("sub",!up);$("#aPw").autocomplete=up?"new-password":"current-password";$("#authErr").textContent="";vShow()}
 async function authSubmit(ev){ev.preventDefault();const err=$("#authErr");err.textContent="";const email=$("#aEmail").value.trim(),password=$("#aPw").value;$("#authGo").disabled=true;
   try{
     if(UP){const r=await fetch(API+"/auth/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password,name:$("#aName").value.trim(),gender:$("#aSex").value,birth_date:$("#aBirth").value})});
@@ -126,6 +132,33 @@ async function authSubmit(ev){ev.preventDefault();const err=$("#authErr");err.te
     const b=await r.json().catch(()=>({}));if(!r.ok){err.textContent=authMsg(b,r.status);return}
     setAT(b.access_token);location.reload()
   }catch(e){err.textContent="연결할 수 없어요. 잠시 뒤 다시 해 보세요."}finally{$("#authGo").disabled=false}}
+let VDEMO=false,VID=null,VTOK=null,VM=null;
+function vShow(){$("#vBox").style.display=(UP&&VDEMO)?"block":"none"}
+function vMsg(t,ok){const m=$("#vMsg");m.textContent=t;m.style.color=ok?"#1e7e34":"#c0392b"}
+async function vApi(path,body){const r=await fetch(API+"/auth/verify/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const b=await r.json().catch(()=>({}));return {ok:r.ok,b}}
+function vPick(m){VM=m;VID=null;VTOK=null;vMsg("");
+  document.querySelectorAll("#vBox [data-vm]").forEach(x=>x.classList.toggle("sub",x.dataset.vm!==m));
+  const body=$("#vBody");
+  if(m==="phone")body.innerHTML='<label for="vPhone">가상 전화번호</label><input id="vPhone" value="010-0000-1234" maxlength="13"><button class="btn" type="button" id="vSend">인증번호 받기</button><div id="vCodeBox"></div>';
+  else if(m==="card")body.innerHTML='<p class="note">가상카드(시연)로 본인확인을 요청해요. 실제 카드 번호는 입력하지 마세요.</p><button class="btn" type="button" id="vSend">가상카드로 인증 요청</button><div id="vCodeBox"></div>';
+  else body.innerHTML='<p class="note">아이핀 시연 계정으로 확인해요. 실제 아이핀 정보는 입력하지 마세요.</p><button class="btn" type="button" id="vSend">시연 계정 받기</button><div id="vCodeBox"></div>';
+  $("#vSend").onclick=vStart}
+async function vStart(){vMsg("");const body={method:VM};if(VM==="phone")body.phone=$("#vPhone").value.trim();
+  const {ok,b}=await vApi("start",body);if(!ok){vMsg(b.message||"시작하지 못했어요.");return}
+  VID=b.verify_id;const box=$("#vCodeBox");
+  if(VM==="phone")box.innerHTML='<p class="note">시연용 인증번호: <b>'+b.demo_code+'</b> (문자는 보내지 않아요)</p><label for="vCode">인증번호 6자리</label><input id="vCode" inputmode="numeric" maxlength="6" autocomplete="off"><button class="btn" type="button" id="vOk">확인</button>';
+  else if(VM==="card")box.innerHTML='<p class="note">'+b.issuer+' 승인 요청이 왔어요.</p><button class="btn" type="button" id="vOk">승인</button>';
+  else box.innerHTML='<p class="note">시연 계정 - ID: <b>'+b.demo_id+'</b> / 비밀번호: <b>'+b.demo_password+'</b></p><label for="vId">아이핀 ID</label><input id="vId" autocomplete="off"><label for="vPw">비밀번호</label><input id="vPw" type="password" autocomplete="off"><button class="btn" type="button" id="vOk">확인</button>';
+  $("#vOk").onclick=vConfirm}
+async function vConfirm(){const body={verify_id:VID};
+  if(VM==="phone")body.code=$("#vCode").value.trim();else if(VM==="card")body.approve=true;else{body.ipin_id=$("#vId").value.trim();body.ipin_password=$("#vPw").value}
+  const {ok,b}=await vApi("confirm",body);
+  if(!ok){vMsg(b.message||"확인하지 못했어요.");if(["VERIFY_EXPIRED","VERIFY_NOT_FOUND","VERIFY_TOO_MANY"].includes(b.error_code)){VID=null;$("#vCodeBox").innerHTML=""}return}
+  VTOK=b.verify_token;vMsg("본인확인이 끝났어요 (시연).",true);$("#vCodeBox").innerHTML=""}
+document.addEventListener("DOMContentLoaded",async()=>{
+  document.querySelectorAll("#vBox [data-vm]").forEach(x=>{x.onclick=()=>vPick(x.dataset.vm)});
+  try{const r=await fetch(API+"/auth/verify/mode");const b=await r.json();VDEMO=!!b.demo}catch(e){VDEMO=false}
+  vShow()});
 async function logout(){try{await fetch(API+"/auth/logout",{method:"POST",credentials:"same-origin"})}catch(e){}setAT(null);try{sessionStorage.clear()}catch(e){}location.reload()}
 document.addEventListener("DOMContentLoaded",()=>{$("#tabIn").onclick=()=>authMode(false);$("#tabUp").onclick=()=>authMode(true);$("#authForm").onsubmit=authSubmit});
 (async()=>{try{const mr=await apiFetch(API+"/documents/member-info");if(!mr.ok){if(mr.status===401)showAuth();return}const m=await mr.json();

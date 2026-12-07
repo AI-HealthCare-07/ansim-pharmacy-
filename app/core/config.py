@@ -40,3 +40,6 @@ class Config(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 14 * 24 * 60
     JWT_LEEWAY: int = 5
+
+    # 본인확인 시연: "off"(기본) / "demo"(가상 번호·가상 카드·시연용 아이핀). 운영(prod)에서는 demo여도 꺼진다.
+    VERIFY_MODE: str = "off"

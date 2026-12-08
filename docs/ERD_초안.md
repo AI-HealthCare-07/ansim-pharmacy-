@@ -496,3 +496,16 @@ erDiagram
 | 아직 저장 안 함 | `guides`, `guide_feedback`, `medication_schedules`, `dur_alerts`, `ai_output_reports`. 안내서·시간표는 요청 때 계산해 화면에 보여 주고 저장하지 않음 |
 
 > 위 표는 `app/` 코드의 SQL 사용처 검색 결과이며, 12/11 동결 전에 다시 점검합니다. 로그인(12/7) 전이라 `user_id=1` 한 명만 사용합니다.
+
+
+## 12/7 저녁 추가: 서류 본인 확인 칸
+
+패치 파일: `infra/db/patches/20261207_owner_check.sql` (아직 `schema.sql`에 합치지 않음)
+
+| 표 | 칸 | 설명 |
+|---|---|---|
+| `documents` | `owner_check TEXT NOT NULL DEFAULT 'PENDING'` | `PENDING` / `BLOCKED` / `CONFIRMED_AUTO` / `CONFIRMED_SELF` 중 하나(검사 제약 `ck_documents_owner_check`) |
+| `documents` | `owner_confirmed_at TIMESTAMPTZ` | 본인 확인(직접 확인 포함)이 기록된 시각 |
+
+- 패치 이전에 올린 서류는 기본값 `PENDING`이라 열리지 않습니다(개발 데이터만 해당).
+- 다른 사람으로 판정된 서류는 `BLOCKED`로 남기지 않고 `fn_delete_document`로 지웁니다(삭제 기록은 `deletion_logs`).

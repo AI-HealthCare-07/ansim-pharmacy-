@@ -391,17 +391,13 @@ CREATE INDEX idx_medicines_item_name_trgm ON public.medicines USING gin (item_na
 
 
 --
--- Name: idx_medicines_norm_name_btree; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_medicines_norm_name_btree ON public.medicines USING btree (public.fn_norm_drug_name(item_name));
 
 
 --
--- Name: idx_medicines_norm_name_trgm; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_medicines_norm_name_trgm ON public.medicines USING gin (public.fn_norm_drug_name(item_name) public.gin_trgm_ops);
 
 
 --

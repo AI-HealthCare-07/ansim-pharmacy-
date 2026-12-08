@@ -59,6 +59,7 @@ body.out main>*:not(h1):not(#authBox){display:none!important}
 #authBox input,#authBox select{width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--mqin);color:var(--ink)}
 #authErr{color:#c0392b;min-height:1.4em;margin:6px 0}
 #memberBar .lo{float:right;margin:0;padding:4px 12px;font-size:14px}
+.acctm{float:right;position:relative;margin:0 8px 0 0}.acctm summary{list-style:none;cursor:pointer;padding:4px 12px;font-size:14px;border:1px solid var(--line);border-radius:10px}.acctm summary::-webkit-details-marker{display:none}.acctp{position:absolute;right:0;top:34px;z-index:10;width:230px;display:flex;flex-direction:column;gap:6px;padding:10px;background:var(--mqin);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 </style></head><body><main>
 <h1>처방전 약 확인</h1>
 <div id="authBox" class="card">
@@ -72,6 +73,7 @@ body.out main>*:not(h1):not(#authBox){display:none!important}
       <label for="aName">이름</label><input id="aName" maxlength="20" autocomplete="name">
       <label for="aSex">성별</label><select id="aSex"><option value="F">여성</option><option value="M">남성</option><option value="OTHER">기타</option></select>
       <label for="aBirth">생년월일 <span class="note">(출생 연도만 저장해요 · 만 14세 이상)</span></label><input id="aBirth" type="date">
+      <p class="note">가입 정보 안내: 개인정보 보호법 제15조 제1항 제4호(서비스 이용 계약 이행)에 따라 이메일, 비밀번호(되돌릴 수 없는 형태로 저장), 출생 연도, 성별, 이름(선택)을 처리해요. 나이·성별 주의 점검에도 쓰여요. 회원 탈퇴 때까지 보관하고, 건강정보를 철회해도 남아요. 탈퇴하면 가입 정보, 올린 건강정보, 동의·철회 기록이 모두 지워져요. 다만 지웠다는 사실을 확인하는 기록(지운 날짜, 지운 자료의 개수, 내부 관리 번호)은 남아요. 여기에는 이메일·이름·건강정보가 들어 있지 않고, 탈퇴한 뒤에는 이 번호로 누구인지 찾을 수 없어요. 필수 정보를 주지 않으면 가입할 수 없어요.</p>
     </div>
     <div id="vBox" style="display:none;border:2px dashed #b9770e;border-radius:10px;padding:10px;margin:10px 0">
       <b>본인확인 <span style="color:#b9770e">시연용 · 실제 본인확인이 아닙니다</span></b>
@@ -90,7 +92,9 @@ body.out main>*:not(h1):not(#authBox){display:none!important}
   <label>문서 종류 <select id="dt"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진단서·진료내역 (사진 또는 PDF)</option></select></label>
   <input type="file" id="file" accept="image/*,application/pdf">
   <label><input type="checkbox" id="c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
+  <p class="note">근거: 개인정보 보호법 제15조 제1항 제1호(수집·이용 동의)<br>목적: 올린 서류를 읽고 약 정보를 정리해 안내서를 만들기 위해서예요.<br>항목: 올린 사진·PDF와 거기에 적힌 정보(약 이름·용법, 병원·약국명, 이름·생년월일 등)<br>보유 기간: 사진·PDF와 읽어 낸 글자 원문은 '확인 완료'를 누르면 바로 지워져요. 누르지 않으면 글자 읽기가 끝난 때부터 24시간 뒤에 지워져요. 본인 서류가 아니라고 확인되거나 직접 지우면 바로 지워져요.<br>거부 권리·불이익: 동의를 거부할 수 있어요. 다만 동의하지 않으면 서류를 읽을 수 없어 이 서비스를 이용할 수 없어요.</p>
   <label><input type="checkbox" id="c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
+  <p class="note">근거: 개인정보 보호법 제23조 제1항 제1호(건강정보는 다른 동의와 별도로 받는 민감정보 동의)<br>목적: 약·진단 등 건강 관련 정보로 복용 안내, 주의 점검, 상담을 제공하기 위해서예요.<br>항목: 약 이름·용량·용법, 진단명, 임신·수유 여부, 만성질환, 알레르기 등 건강 관련 정보<br>보유 기간: 정리된 약 정보·안내서·시간표·대화 기록은 직접 지우거나 계정 관리에서 철회·탈퇴할 때까지 내 계정에만 보관돼요. 동의·철회 기록(시각, 약관 버전, 브라우저 정보)은 고치지 않고 쌓아 두며, 철회해도 남고 탈퇴하면 함께 지워져요.<br>거부 권리·불이익: 동의를 거부할 수 있어요. 다만 동의하지 않으면 건강 정보를 처리할 수 없어 이 서비스를 이용할 수 없어요.</p>
   <button class="btn" id="go" disabled>글자 읽기 시작</button>
   <div id="msg" class="note"></div>
 </section>
@@ -101,6 +105,7 @@ body.out main>*:not(h1):not(#authBox){display:none!important}
   <div id="list"></div>
   <button class="btn" id="done" disabled>확인 완료</button>
   <div id="sum" class="note"></div>
+  <button class="btn sub" type="button" data-del-doc>이 서류 지우기</button>
   <button class="btn hide" id="showGuide">안내서 보기</button>
   <p class="note">이 화면은 참고용이에요. 복용 전에는 약사에게 확인해 주세요.</p>
 </section>
@@ -114,6 +119,7 @@ const API="/api/v1";let DOC=null;
 // ---- 로그인 상태: 액세스 토큰(30분)은 이 탭에만 두고, 만료되면 쿠키의 리프레시 토큰(14일)으로 다시 받는다 ----
 let AT=null;try{AT=sessionStorage.getItem("at")}catch(e){}
 function setAT(t){AT=t;try{t?sessionStorage.setItem("at",t):sessionStorage.removeItem("at")}catch(e){}}
+document.addEventListener("click",e=>{const d=document.querySelector(".acctm");if(d&&d.open&&!d.contains(e.target))d.open=false});
 async function refreshAT(){try{const r=await fetch(API+"/auth/token/refresh",{credentials:"same-origin"});if(!r.ok){setAT(null);return false}setAT((await r.json()).access_token);return true}catch(e){return false}}
 function showAuth(note){document.body.classList.add("out");if(note)document.getElementById("authNote").textContent=note}
 async function apiFetch(url,opt){
@@ -122,6 +128,25 @@ async function apiFetch(url,opt){
   if(r.status===401&&!url.includes("/auth/")){if(await refreshAT())r=await go();else showAuth("로그인이 필요해요. 다시 로그인해 주세요.")}
   return r}
 function authMsg(b,st){if(b&&typeof b.detail==="string")return b.detail;if(b&&b.message)return b.message;if(b&&Array.isArray(b.detail)&&b.detail[0]&&b.detail[0].msg)return String(b.detail[0].msg).replace(/^Value error, /,"");return "입력을 확인해 주세요 ("+st+")"}
+function wipeAndReload(){const t=AT;try{sessionStorage.clear();if(t)sessionStorage.setItem("at",t)}catch(e){}location.reload()}
+async function callDelete(url,opt){const r=await apiFetch(url,opt);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||"처리하지 못했어요 ("+r.status+")");return b}
+document.addEventListener("click",async e=>{
+  const t=e.target.closest("[data-del-doc],#withdrawConsent,#withdrawAcct");if(!t)return;
+  try{
+    if(t.matches("[data-del-doc]")){
+      if(!DOC)return;
+      if(!confirm("이 서류와 안내서·시간표·대화 기록을 지워요. 지우면 되돌릴 수 없어요. 지울까요?"))return;
+      await callDelete(API+`/documents/${DOC}`,{method:"DELETE"});alert("지웠어요.");wipeAndReload()
+    }else if(t.id==="withdrawConsent"){
+      if(!confirm("회원가입 후 올린 건강정보 모두를 삭제하시겠습니까?\n\n· 지워지는 것: 올린 서류, 안내서, 시간표, 대화 기록\n· 달라지는 것: 예전 기록과 연결한 맞춤 안내를 할 수 없어서 안내가 덜 정확하고, 기존 진단이나 처방과 연계된 정보에 제한이 있을 수 있어요. 병용·중복 점검도 새로 올리는 서류 안으로 한정돼요\n· 그대로인 것: 새 서류를 한 장씩 확인하는 기능은 계속 쓸 수 있어요\n· 한계: 서비스 안의 안내서는 모두 삭제돼요. 다만 회원님이 직접 캡처하거나 저장해 둔 안내서, 내려받은 복약 알림 파일은 회원님 기기에 남을 수 있어요\n· 남는 것: 가입 정보와 동의·철회 기록, 지운 날짜·개수 기록은 남아요. 회원님이 철회한 건강정보는 남지 않아요\n\n지운 뒤에는 되돌릴 수 없어요."))return;
+      const r=await callDelete(API+"/users/me/health-consent",{method:"DELETE"});alert("철회했어요. 서류 "+r.deleted_documents+"건을 지웠어요.\n\n앞으로는 새로 올리는 서류만으로 확인해요. 예전 기록과 연결한 점검은 되지 않으니, 지금 드시는 다른 약은 약사에게 꼭 알려 주세요.");wipeAndReload()
+    }else{
+      const w=prompt("탈퇴하면 가입 정보, 올린 건강정보, 동의·철회 기록이 모두 지워지고 되돌릴 수 없어요. 지웠다는 사실을 확인하는 기록(지운 날짜·개수)만 남아요. 계속하려면 '탈퇴'라고 입력해 주세요.");if(w===null)return;
+      await callDelete(API+"/users/me/withdrawal",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:w})});
+      alert("탈퇴했어요. 이용해 주셔서 감사합니다.");setAT(null);try{sessionStorage.clear()}catch(x){}location.reload()
+    }
+  }catch(err){alert(err.message||"처리하지 못했어요.")}
+});
 let UP=false;
 function authMode(up){UP=up;$("#upOnly").style.display=up?"block":"none";$("#authGo").textContent=up?"가입하고 시작":"로그인";$("#tabIn").classList.toggle("sub",up);$("#tabUp").classList.toggle("sub",!up);$("#aPw").autocomplete=up?"new-password":"current-password";$("#authErr").textContent="";vShow()}
 async function authSubmit(ev){ev.preventDefault();const err=$("#authErr");err.textContent="";const email=$("#aEmail").value.trim(),password=$("#aPw").value;$("#authGo").disabled=true;
@@ -163,7 +188,7 @@ async function logout(){try{await fetch(API+"/auth/logout",{method:"POST",creden
 document.addEventListener("DOMContentLoaded",()=>{$("#tabIn").onclick=()=>authMode(false);$("#tabUp").onclick=()=>authMode(true);$("#authForm").onsubmit=authSubmit});
 (async()=>{try{const mr=await apiFetch(API+"/documents/member-info");if(!mr.ok){if(mr.status===401)showAuth();return}const m=await mr.json();
   const sex=m.gender_label||"확인 안 됨";
-  document.getElementById("memberBar").innerHTML=`<button class="btn sub lo" type="button" onclick="logout()">로그아웃</button><b>로그인 회원</b> ${esc(m.name||"")}님${m.email_masked?` (${esc(m.email_masked)})`:""} · <b>${esc(sex)}</b>${m.birth_year?` · ${esc(String(m.birth_year))}년생`:""}${sex==="남성"?" · 임부 금기 항목은 회색으로 표시돼요":""}`}catch(e){}})();
+  document.getElementById("memberBar").innerHTML=`<button class="btn sub lo" type="button" onclick="logout()">로그아웃</button><details class="acctm"><summary>개인정보 관리 ▾</summary><div class="acctp"><button class="btn sub" type="button" id="withdrawConsent">건강정보 철회</button><button class="btn sub" type="button" id="withdrawAcct">회원 탈퇴</button><p class="note">철회하거나 탈퇴해서 지운 기록은 되돌릴 수 없고, 철회를 취소할 수도 없어요.</p></div></details><b>로그인 회원</b> ${esc(m.name||"")}님${m.email_masked?` (${esc(m.email_masked)})`:""} · <b>${esc(sex)}</b>${m.birth_year?` · ${esc(String(m.birth_year))}년생`:""}${sex==="남성"?" · 임부 금기 항목은 회색으로 표시돼요":""}`}catch(e){}})();
 const NFC={};
 function refreshVisitQs(){const b=document.getElementById("vqBox");if(!b||!window.__vq)return;const {qs,qh}=window.__vq;let ex=[];
   try{ex=(JSON.parse(sessionStorage.getItem("myQs:"+DOC)||"[]")||[]).filter(x=>typeof x==="string"&&NF_RX.test(x)).map(x=>({question:x,reason:"직접 입력한 이름을 이 서비스에서 찾지 못했어요."}))}catch(e){}
@@ -447,7 +472,9 @@ function openMoreDoc(g){
   box.innerHTML=`<label>문서 종류 <select id="d2t"><option value="PRESCRIPTION">처방전</option><option value="MED_BAG">약봉투·복약안내</option><option value="MEDICAL_RECORD_PDF">진단서·진료내역 (사진 또는 PDF)</option></select></label>
     <input type="file" id="d2f" accept="image/*,application/pdf">
     <label><input type="checkbox" id="d2c1"> 문서를 읽고 약 정보를 정리하는 데 동의해요 (필수)</label>
+    <p class="note">근거: 개인정보 보호법 제15조 제1항 제1호(수집·이용 동의)<br>목적: 올린 서류를 읽고 약 정보를 정리해 안내서를 만들기 위해서예요.<br>항목: 올린 사진·PDF와 거기에 적힌 정보(약 이름·용법, 병원·약국명, 이름·생년월일 등)<br>보유 기간: 사진·PDF와 읽어 낸 글자 원문은 '확인 완료'를 누르면 바로 지워져요. 누르지 않으면 글자 읽기가 끝난 때부터 24시간 뒤에 지워져요. 본인 서류가 아니라고 확인되거나 직접 지우면 바로 지워져요.<br>거부 권리·불이익: 동의를 거부할 수 있어요. 다만 동의하지 않으면 서류를 읽을 수 없어 이 서비스를 이용할 수 없어요.</p>
     <label><input type="checkbox" id="d2c2"> 건강 관련 정보 처리에 동의해요 (필수)</label>
+    <p class="note">근거: 개인정보 보호법 제23조 제1항 제1호(건강정보는 다른 동의와 별도로 받는 민감정보 동의)<br>목적: 약·진단 등 건강 관련 정보로 복용 안내, 주의 점검, 상담을 제공하기 위해서예요.<br>항목: 약 이름·용량·용법, 진단명, 임신·수유 여부, 만성질환, 알레르기 등 건강 관련 정보<br>보유 기간: 정리된 약 정보·안내서·시간표·대화 기록은 직접 지우거나 계정 관리에서 철회·탈퇴할 때까지 내 계정에만 보관돼요. 동의·철회 기록(시각, 약관 버전, 브라우저 정보)은 고치지 않고 쌓아 두며, 철회해도 남고 탈퇴하면 함께 지워져요.<br>거부 권리·불이익: 동의를 거부할 수 있어요. 다만 동의하지 않으면 건강 정보를 처리할 수 없어 이 서비스를 이용할 수 없어요.</p>
     <div class="note">처음 서류와 같은 사람의 서류만 올려 주세요. 올린 뒤 같은 사람인지 확인해요.</div>
     <button class="btn" id="d2go" disabled>글자 읽기 시작</button><div id="d2m" class="note"></div><div id="d2res"></div>`;
   const ok=()=>{$("#d2go").disabled=!($("#d2f").files.length&&$("#d2c1").checked&&$("#d2c2").checked)};
@@ -556,7 +583,7 @@ async function openGuide(){try{
   const panes=g.items.map((it,i)=>`<div class="pane${i?" hide":""}" data-i="${i}"><div class="note">${esc(it.entp_name||"")} · 올리신 이름: ${esc(it.drug_name)}</div>${it.ingredient_match?`<div class="note">⚠ 처방전에 성분명으로 적혀 있어 같은 성분의 이 약으로 연결했어요. 실제로 조제되는 약은 약사에게 확인하세요.</div>`:""}${permitHtml(it)}</div>`).join("");
   const qs=g.ask_professional,qh=x=>`<div class="sent ${x.level==="BAN"?"lvban":x.level==="DUP"?"lvdup":x.level==="APR"?"lvapr":""}"><b>${esc(x.question)}</b><div class="note">${esc(x.reason)}</div></div>`;
   const excl=g.skipped.filter(x=>x.reason.includes("AI 안내")).length;
-  $("#gd").innerHTML=`<div class="row"><button class="btn sub" id="backRv">← 뒤로</button><button class="btn" id="readIt">🔊 읽어 주기</button></div>
+  $("#gd").innerHTML=`<div class="row"><button class="btn sub" id="backRv">← 뒤로</button><button class="btn" id="readIt">🔊 읽어 주기</button><button class="btn sub" type="button" data-del-doc>이 서류 지우기</button></div>
     <h1>내 처방 약 주의사항과 안내</h1>${sx}
     <div class="emerg">응급 안내<div>${esc(g.emergency_notice)}</div>${em}${em?`<div class="note" style="margin-top:6px">약마다 허가 문서의 글 형식이 달라서 일부 약만 보여요. 여기에 없는 약도 같은 반응이 적혀 있을 수 있고, 없다고 더 안전하다는 뜻은 아니에요.</div>`:""}</div>
     ${riskBanner(g)}

@@ -1,0 +1,31 @@
+# docker-compose.yml 의 postgres 서비스에 아래 command 를 추가한다. (병합용 조각, 단독 실행 아님)
+#
+#   postgres:
+#     image: pgvector/pgvector:pg16
+#     command:
+#       - postgres
+#       - -c
+#       - logging_collector=on
+#       - -c
+#       - log_directory=log
+#       - -c
+#       - log_filename=postgresql-%Y-%m-%d.log
+#       - -c
+#       - log_rotation_age=1d
+#       - -c
+#       - log_file_mode=0640
+#       - -c
+#       - log_connections=on
+#       - -c
+#       - log_disconnections=on
+#       - -c
+#       - log_statement=ddl
+#       - -c
+#       - log_line_prefix=%m [%p] user=%u db=%d app=%a host=%h 
+#
+# 의미
+#  - 모든 접속/종료를 사용자·시각·접속 주소와 함께 기록한다.
+#  - DDL(구조 변경)은 모두 기록한다.
+#  - 운영자 계정(ops_*)의 조회·변경 SQL은 audit_roles.sql 의 계정별 설정으로 기록한다.
+#  - 앱 계정의 일반 SQL은 기록하지 않는다. 바인딩 값에 개인정보가 섞여 로그에 남기 때문이다.
+#  - 로그는 데이터 볼륨(postgres_data) 안의 log/ 폴더에 날짜별 파일로 쌓인다.

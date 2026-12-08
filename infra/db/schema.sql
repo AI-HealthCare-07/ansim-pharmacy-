@@ -1305,6 +1305,7 @@ END $$;
 COMMENT ON COLUMN deletion_logs.subject_hash IS 'fn_subject_hash(user_id 또는 document_id): HMAC-SHA256, 비밀값 없이 되돌릴 수 없음';
 
 -- 20-6) 회원 탈퇴 (해시만 교체)
+--   B7: 삭제 기록에는 파일 경로를 남기지 않음(경로에 회원 번호가 있음). 건수('files')만 기록하고 경로는 반환값으로만 앱에 전달
 CREATE OR REPLACE FUNCTION fn_withdraw_user(p_user_id BIGINT) RETURNS TEXT[]
 LANGUAGE plpgsql AS $$
 DECLARE paths TEXT[]; counts JSONB;
@@ -1315,10 +1316,11 @@ BEGIN
            'documents',     (SELECT count(*) FROM documents     WHERE user_id = p_user_id),
            'guides',        (SELECT count(*) FROM guides        WHERE user_id = p_user_id),
            'chat_sessions', (SELECT count(*) FROM chat_sessions WHERE user_id = p_user_id),
-           'consent_logs',  (SELECT count(*) FROM consent_logs  WHERE user_id = p_user_id))
+           'consent_logs',  (SELECT count(*) FROM consent_logs  WHERE user_id = p_user_id),
+           'files',         coalesce(array_length(paths, 1), 0))
     INTO counts;
   INSERT INTO deletion_logs (kind, subject_hash, deleted_counts, storage_paths)
-  VALUES ('USER_WITHDRAW', fn_subject_hash(p_user_id::text), counts, paths);
+  VALUES ('USER_WITHDRAW', fn_subject_hash(p_user_id::text), counts, '{}');
   DELETE FROM users WHERE user_id = p_user_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'USER_NOT_FOUND';
@@ -1346,14 +1348,14 @@ BEGIN
   SELECT jsonb_build_object(
            'items',          (SELECT count(*) FROM document_items WHERE document_id = p_document_id),
            'guides',         (SELECT count(*) FROM guides         WHERE document_id = p_document_id),
-           'chat_sessions',  (SELECT count(*) FROM chat_sessions  WHERE document_id = p_document_id))
+           'chat_sessions',  (SELECT count(*) FROM chat_sessions  WHERE document_id = p_document_id),
+           'files',          CASE WHEN v_path IS NULL THEN 0 ELSE 1 END)
     INTO counts;
   DELETE FROM ocr_typo_dictionary
    WHERE NOT approved
      AND from_item_id IN (SELECT item_id FROM document_items WHERE document_id = p_document_id);
   INSERT INTO deletion_logs (kind, subject_hash, deleted_counts, storage_paths)
-  VALUES ('USER_DELETE_RECORD', fn_subject_hash(p_document_id::text),
-          counts, CASE WHEN v_path IS NULL THEN '{}'::text[] ELSE ARRAY[v_path] END);
+  VALUES ('USER_DELETE_RECORD', fn_subject_hash(p_document_id::text), counts, '{}');
   DELETE FROM documents WHERE document_id = p_document_id AND user_id = p_user_id;
   RETURN v_path;
 END $$;
@@ -1390,7 +1392,7 @@ BEGIN
    WHERE document_id = p_document_id;
   IF v_path IS NOT NULL THEN
     INSERT INTO deletion_logs (kind, subject_hash, deleted_counts, storage_paths)
-    VALUES ('ORIGINAL_FILE_PURGE', fn_subject_hash(p_document_id::text), '{"files":1}'::jsonb, ARRAY[v_path]);
+    VALUES ('ORIGINAL_FILE_PURGE', fn_subject_hash(p_document_id::text), '{"files":1}'::jsonb, '{}');
   END IF;
   RETURN v_path;   -- 앱이 실제 파일을 지운다
 END $$;

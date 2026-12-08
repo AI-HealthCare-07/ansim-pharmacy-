@@ -37,7 +37,8 @@ async def login(
         httponly=True,
         secure=True if config.ENV == Env.PROD else False,
         domain=config.COOKIE_DOMAIN or None,
-        expires=tokens["access_token"].payload["exp"],
+        max_age=config.REFRESH_TOKEN_EXPIRE_MINUTES * 60,  # 로그인 유지 14일
+        samesite="lax",
     )
     return resp
 
@@ -53,3 +54,11 @@ async def token_refresh(
     return Response(
         content=TokenRefreshResponse(access_token=str(access_token)).model_dump(), status_code=status.HTTP_200_OK
     )
+
+
+@auth_router.post("/logout", status_code=status.HTTP_200_OK)
+async def logout() -> Response:
+    """리프레시 쿠키를 지운다. 액세스 토큰은 서버에 저장하지 않으므로 화면에서 버린다(만료 30분)."""
+    resp = Response(content={"detail": "로그아웃되었습니다."}, status_code=status.HTTP_200_OK)
+    resp.delete_cookie(key="refresh_token", domain=config.COOKIE_DOMAIN or None)
+    return resp

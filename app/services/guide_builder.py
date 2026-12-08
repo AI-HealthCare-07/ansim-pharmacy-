@@ -193,7 +193,8 @@ def assemble_guide(items: list[dict], pairs: list[dict], skipped: list[dict] | N
             seen_dur.add((t, text, remark))
             ref = cites.add("DUR_ITEM", f"식약처 고시 의약품 적정사용(DUR) 정보 – {it['item_name']}", _fmt_date(d.get("notification_date")))
             dur.append({"type": t, "label": DUR_LABELS.get(t, "주의 항목"),
-                        "text": text, "remark": remark, "ref": ref})
+                        "text": text, "remark": remark, "ref": ref,
+                        "by_ingredient": bool(d.get("by_ingredient"))})
         out_items.append({
             "item_id": it.get("item_id"), "drug_name": it["drug_name"], "item_seq": it["item_seq"],
             "item_name": it["item_name"], "entp_name": it.get("entp_name"), "sections": sec,

@@ -1,0 +1,11 @@
+# docker-compose.yml 의 nginx 서비스에 volumes 두 줄을 추가한다.
+#     volumes:
+#       - ./infra/nginx/00-log-format.conf:/etc/nginx/conf.d/00-log-format.conf:ro
+#       - nginx_logs:/var/log/nginx
+# 최하단 volumes: 에 nginx_logs: 를 추가한다.
+#
+# infra/nginx/default.conf 의 server { } 안에 한 줄을 추가한다.
+#     access_log /var/log/nginx/access.log ansim;
+#     error_log  /var/log/nginx/error.log warn;
+#
+# 볼륨을 /var/log/nginx 에 마운트하면 기본 stdout 링크가 사라지고 실제 파일에 기록된다.

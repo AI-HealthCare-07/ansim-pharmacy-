@@ -27,9 +27,9 @@
 | 구분 | 방식 |
 |---|---|
 | access 토큰 | 로그인 응답 본문으로 받고, 요청마다 `Authorization: Bearer <access_token>` 헤더로 보냄. 유효 30분 (USR-002) |
-| refresh 토큰 | `HttpOnly; Secure; SameSite=Strict` 쿠키 `refresh_token`. 유효 14일, DB에는 해시만 저장(`auth_refresh_tokens`) |
-| 만료 처리 | 401 `TOKEN_EXPIRED`를 받으면 화면이 `POST /auth/refresh` 후 원래 요청을 한 번 다시 보냄 (USR-003) |
-| 12/4 초기 모델 | `.env`의 `AUTH_MODE=demo`이면 토큰 없이 `user_id=1`로 동작. 12/7 이후 `AUTH_MODE=jwt` |
+| refresh 토큰 | `HttpOnly; SameSite=Lax` 쿠키 `refresh_token`(운영 배포 때 `Secure` 추가). 유효 14일, DB에는 해시만 저장(`auth_refresh_tokens`) |
+| 만료 처리 | 401을 받으면 화면이 `GET /auth/token/refresh`(쿠키)로 새 access 토큰을 받아 원래 요청을 한 번 다시 보냄. refresh 토큰을 access 토큰 자리에 쓰면 거절(토큰 종류 검사, 12/7) (USR-003) |
+| `AUTH_MODE` | 기본값 `jwt`: `Authorization: Bearer` 토큰의 회원 id로 동작(토큰이 없으면 401, 만료·잘못된 토큰도 401, 비활성 회원은 423). `.env`에 `AUTH_MODE=demo`를 넣으면 토큰 없이 `user_id=1`로 동작(개발 시연용, 12/4 초기 모델). 12/7 구현 완료 |
 | 남의 자료 | 다른 사용자의 문서·안내서·대화방은 존재 여부를 숨기기 위해 403이 아니라 **404** `NOT_FOUND`로 응답 |
 
 표의 "인증" 칸: **Y** = access 토큰 필요, **N** = 필요 없음.
@@ -949,8 +949,8 @@
 |---|---|---|---|
 | A1 | `POST /auth/signup` | 구현 | 201 |
 | A2 | `POST /auth/login` | 구현 | access 토큰은 본문, refresh 토큰은 쿠키 |
-| A3 | `POST /auth/refresh` | 다름 | 코드는 `GET /auth/token/refresh` |
-| A4 | `POST /auth/logout` | 예정 | |
+| A3 | `POST /auth/refresh` | 다름 | 코드는 `GET /auth/token/refresh`(쿠키로 재발급) |
+| A4 | `POST /auth/logout` | 구현(12/7) | refresh 쿠키 삭제 |
 | U1·U2 | `/users/me/consents` | 예정 | 동의는 업로드(D1) 때 `consent_logs`에 기록 |
 | U3·U4 | `/users/me/health` | 예정 | |
 | — | `GET·PATCH /users/me` | 구현 | 설계에는 없던 회원 정보 조회·수정 |
@@ -1010,3 +1010,25 @@
 
 ### 10-5. 오류 응답
 설계 0-3의 코드를 따릅니다. 챗봇은 대화방·문서를 못 찾으면 404 `NOT_FOUND`를 돌려줍니다.
+
+
+## 11. 12/7 저녁 추가·변경 (본인 서류 확인, 삭제, 철회, 여성 사용 불가 경고)
+
+이 장이 앞 장보다 우선합니다.
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/documents/{id}/member-check` | 서류의 이름·출생 연도 지문을 회원과 비교. 응답 `{verdict, owner_check}`. `DIFFERENT`이면 서류를 즉시 지우고 `deleted: true` |
+| POST | `/documents/{id}/owner-check` | 본문 `{is_mine: bool}`. "본인 서류예요" 답을 서버에 기록(`CONFIRMED_SELF`). 아니라고 하거나 다른 사람으로 보이면 지움 |
+| POST | `/documents/{id}/structure` | 사진 서류는 본인 확인 전 403 `OWNER_NOT_CONFIRMED`(글자를 AI로 보내지 않음). PDF 표 읽기는 정리 뒤 비교 |
+| GET·PATCH·PUT | 항목·안내서·쉬운 설명·시간표·확정·상담방 만들기 | 본인 확인된 서류만 열림. 아니면 404 `NOT_FOUND` |
+| DELETE | `/documents/{id}` | 서류와 안내서·시간표·대화방·원본 사진 삭제(USR-006) |
+| DELETE | `/users/me/health-consent` | 건강정보 동의 철회. 모든 서류와 건강 프로필 삭제(U2). 응답 `{deleted_documents}` |
+| POST | `/users/me/withdrawal` | 회원 탈퇴. 본문 `{confirm: "탈퇴"}`. 시연 모드는 403 `DEMO_MODE`. 리프레시 쿠키도 지움 |
+
+안내서 응답 추가 항목
+- `sex_alerts[]`: `{item_name, statement, exception, sex}`. DUR에 "여성에게 사용할 수 없음"(남성 회원은 "남성에게 …")이 있는 약. 임신 관련 문구는 제외
+- `items[].dur_items[].by_ingredient`: 품목번호로 DUR이 없어 같은 성분 한 가지짜리 약의 자료를 참고로 붙인 경우 `true`
+
+본인 확인 상태(`documents.owner_check`)
+`PENDING`(확인 전) / `BLOCKED`(막힘, 보통 바로 삭제) / `CONFIRMED_AUTO`(자동 통과, 예약) / `CONFIRMED_SELF`("본인 서류예요" 직접 확인)

@@ -32,6 +32,10 @@ def main():
         if not doc_id or up.get("status") != "EXTRACTED":
             print("→ 여기서 멈춤: 글자 읽기가 끝나지 않았어요(다시 찍기/실패)."); return
 
+        oc = c.post(f"{BASE}/documents/{doc_id}/owner-check", json={"is_mine": True})  # 가상 서류는 본인 것으로 답한다
+        print("본인 확인:", oc.status_code, oc.text[:80])
+        if oc.status_code >= 400:
+            return
         st = show("2 정리·약 연결", c.post(f"{BASE}/documents/{doc_id}/structure"))
         if st.get("status") != "MATCHED":
             print(json.dumps(st, ensure_ascii=False)[:400]); return

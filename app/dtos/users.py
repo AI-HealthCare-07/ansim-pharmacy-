@@ -5,8 +5,6 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.dtos.base import BaseSerializerModel
 from app.models.users import Gender
-from app.core.validators import optional_after_validator
-from app.core.validators import validate_birthday, validate_phone_number
 
 
 class UserUpdateRequest(BaseModel):
@@ -15,19 +13,10 @@ class UserUpdateRequest(BaseModel):
         EmailStr | None,
         Field(None, max_length=40),
     ]
-    phone_number: Annotated[
-        str | None,
-        Field(None, description="Available Format: +8201011112222, 01011112222, 010-1111-2222"),
-        optional_after_validator(validate_phone_number),
-    ]
-    birthday: Annotated[
-        date | None,
-        Field(None, description="Date Format: YYYY-MM-DD"),
-        optional_after_validator(validate_birthday),
-    ]
+    birth_year: Annotated[int | None, Field(None, ge=1900, le=2100, description="출생 연도(예: 1960)")]
     gender: Annotated[
         Gender | None,
-        Field(None, description="'MALE' or 'FEMALE'"),
+        Field(None, description="'M', 'F' 또는 'OTHER'"),
     ]
 
 
@@ -35,7 +24,6 @@ class UserInfoResponse(BaseSerializerModel):
     id: int
     name: str
     email: str
-    phone_number: str
-    birthday: date
-    gender: Gender
+    birth_year: int
+    gender: Gender | None = None
     created_at: datetime

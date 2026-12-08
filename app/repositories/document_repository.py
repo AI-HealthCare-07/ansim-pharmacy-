@@ -78,7 +78,7 @@ async def get_patient_fp(document_id, user_id: int):
 async def get_for_structure(document_id, user_id: int):
     from tortoise import connections
     rows = await connections.get("default").execute_query_dict(
-        "SELECT status, ocr_raw, source_track, storage_path FROM documents WHERE document_id = $1 AND user_id = $2",
+        "SELECT status, ocr_raw, source_track, storage_path, owner_check FROM documents WHERE document_id = $1 AND user_id = $2",
         [document_id, user_id])
     return rows[0] if rows else None
 

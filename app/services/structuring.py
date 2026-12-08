@@ -100,7 +100,7 @@ def _client():
     import anthropic
     key = os.getenv("ANTHROPIC_API_KEY")
     if not key:
-        raise StructuringError("NO_API_KEY", "ANTHROPIC_API_KEY가 설정되지 않았어요.")
+        raise StructuringError("NO_API_KEY", "서비스 설정에 문제가 있어요. 운영자에게 알려 주세요.")  # 키 이름은 사용자에게 보이지 않는다
     return anthropic.AsyncAnthropic(api_key=key)
 
 

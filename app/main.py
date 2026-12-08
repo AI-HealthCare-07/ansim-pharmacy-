@@ -1,3 +1,7 @@
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from pathlib import Path
@@ -13,6 +17,35 @@ app = FastAPI(
 initialize_tortoise(app)
 
 app.include_router(v1_routers)
+
+
+def _register_db_handlers() -> None:
+    """DB가 꺼져 있을 때 "오류 500" 대신 점검 안내를 보여 준다(원인은 로그에 남긴다)."""
+    import logging
+
+    from app.services.ai_errors import DB_UNAVAILABLE
+
+    async def _db_down(request: Request, exc: Exception):
+        logging.getLogger(__name__).error("DB 연결 실패: %s: %s", type(exc).__name__, exc)
+        return JSONResponse(status_code=DB_UNAVAILABLE.status,
+                            content={"error_code": DB_UNAVAILABLE.code, "message": DB_UNAVAILABLE.message})
+
+    classes: list[type[Exception]] = [ConnectionRefusedError]
+    try:
+        from asyncpg.exceptions import PostgresConnectionError
+        classes.append(PostgresConnectionError)
+    except ImportError:
+        pass
+    try:
+        from tortoise.exceptions import OperationalError
+        classes.append(OperationalError)
+    except ImportError:
+        pass
+    for cls in classes:
+        app.add_exception_handler(cls, _db_down)
+
+
+_register_db_handlers()
 
 
 @app.on_event("startup")
@@ -96,3 +129,25 @@ async def warm_drug_search():
             pass
 
     asyncio.create_task(_warm())
+
+
+@app.on_event("startup")
+async def start_purge_loop():
+    """원본 사진·PDF를 24시간 뒤 지운다. 10분마다 기한이 지난 것을 찾는다(실패해도 서버는 계속 켜진다)."""
+    import asyncio
+    import logging
+
+    from app.services import purge
+
+    async def _loop():
+        await asyncio.sleep(30)
+        while True:
+            try:
+                r = await purge.purge_expired(apply=True)
+                if r["files_deleted"] or r["orphans_deleted"]:
+                    logging.getLogger(__name__).info("원본 정리: %s", r)
+            except Exception as e:  # noqa: BLE001
+                logging.getLogger(__name__).warning("원본 정리 실패(%s): %s", type(e).__name__, e)
+            await asyncio.sleep(600)
+
+    asyncio.create_task(_loop())

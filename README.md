@@ -1,186 +1,96 @@
-# AI Healthcare Project Template
+# 안심약국 (마이 복약 큐레이터)
 
-이 프로젝트는 AI 모델 추론(Inference) 워커와 FastAPI API 서버를 통합한 서비스 템플릿입니다. 
-현대적인 Python 패키지 관리 도구인 `uv`와 컨테이너화 도구인 `Docker`를 활용하여 일관된 개발 및 배포 환경을 제공합니다.
+처방전·약봉투·진료 기록을 읽어 공공기관 의약품 근거를 바탕으로 맞춤형 복약·생활 안내를 해 주는 웹 서비스입니다. (AI 헬스케어 7기 파이널 프로젝트)
 
----
-
-## 🚀 주요 특징
-
-- **FastAPI Framework**: 고성능 비동기 API 서버 구현.
-- **AI Worker**: 모델 추론 및 학습 작업을 API 서버와 분리하여 처리.
-- **UV Package Manager**: 매우 빠른 의존성 설치 및 가상환경 관리.
-- **Tortoise ORM**: 비동기 방식의 데이터베이스 모델링 및 쿼리 관리.
-- **Docker-Compose**: MySQL, Redis, Nginx를 포함한 전체 서비스 스택을 한 번에 실행.
-- **CI/CD Scripts**: 코드 포맷팅(Ruff), 타입 체크(Mypy), 테스트(Pytest)를 위한 자동화 스크립트 제공.
+> 이 문서는 12/9 기준 초안입니다. `[확인 필요]`는 팀에서 한 번 더 확인할 항목입니다.
 
 ---
 
-## 📂 프로젝트 구조
+## 🛠️ 기술 스택
+
+| 구분 | 기술 |
+|---|---|
+| Backend | FastAPI, Tortoise ORM(aerich 마이그레이션), Pydantic, PyJWT |
+| 화면 | FastAPI가 제공하는 정적 HTML(`app/static`) `[확인 필요: 화면 구성 범위]` |
+| AI / LLM | Anthropic Claude API(기본 모델 Claude Haiku 4.5, 문서 구조화·안내 생성), 글자 읽기는 서버 안에서 처리 |
+| OCR·문서 처리 | RapidOCR + ONNX Runtime, PyMuPDF(PDF), pillow-heif(HEIC 사진) |
+| 검색·임베딩 | pgvector, sentence-transformers `[확인 필요: 실제 사용 범위]` |
+| Database | PostgreSQL 16(pgvector), Redis |
+| Infra / 배포 | Docker Compose, Nginx, 네이버 클라우드 서버(VPC, Ubuntu 24.04), 도메인 `ansimbogyak.com` |
+| 패키지 관리 | uv |
+| 코드 품질 | Ruff, Mypy, Pytest |
+| 협업 도구 | GitHub (develop 기준 PR) |
+
+---
+
+## 🏗️ 시스템 구조
+
+```text
+사용자 ─ HTTPS ─▶ Nginx(80/443) ─▶ FastAPI ─┬▶ PostgreSQL(pgvector)
+                                            ├▶ Redis
+                                            ├▶ OCR(서버 안, 가린 글자만 외부 전송)
+                                            └▶ Anthropic Claude API(위탁처)
+```
 
 ```text
 .
-├── ai_worker/          # AI 모델 추론 및 학습 관련 코드 (Worker)
-│   ├── core/           # 워커 설정 및 로거
-│   ├── models/         # AI 모델 파일 보관 (PyTorch 등)
-│   ├── tasks/          # 실제 처리할 작업 정의
-│   └── main.py         # 워커 진입점
-├── app/                # FastAPI 서버 코드
-│   ├── apis/           # API 라우터 (v1 버전 관리)
-│   ├── core/           # 서버 설정 (pydantic-settings), DB 설정, JWT, Validator 등 핵심 기능
-│   ├── dtos/           # 데이터 전송 객체 (Pydantic models)
-│   ├── models/         # DB 테이블 정의
-│   ├── services/       # 비즈니스 로직
-│   └── main.py         # FastAPI 애플리케이션 진입점
-├── envs/               # 환경 변수 설정 파일 (.env)
-├── infra/              # 인프라 설정 관련 디렉터리
-│   ├── docker/         # Docker Compose 설정 (운영용)
-│   └── nginx/          # Nginx 설정 파일 (리버스 프록시)
-├── scripts/            # 배포 및 CI용 쉘 스크립트
-├── docker-compose.yml  # 로컬 개발용 서비스 실행 설정
-└── pyproject.toml      # uv 기반 의존성 관리 설정
+├── app/            # FastAPI 서버 (apis/v1, services, repositories, models, dtos, static, tests)
+├── ai_worker/      # AI 작업 워커
+├── infra/
+│   ├── db/         # schema.sql, 기본 테이블, 날짜별 패치(23개)
+│   ├── docker/     # 운영용 compose
+│   ├── nginx/      # 리버스 프록시·로그 형식·HTTPS 설정
+│   ├── postgres/   # 접속기록(감사) 설정
+│   └── scripts/    # 로그 회전·보관 기간 삭제
+├── scripts/        # 수집·배포 보조 스크립트
+├── docs/           # 일지, 결정 문서, 개인정보 처리방침 초안
+└── envs/           # 환경 변수 예시(.env는 저장소에 올리지 않음)
 ```
 
 ---
 
-## ⚙️ 사전 준비 사항
+## ✅ 구현 현황 (12/9 기준)
 
-- **Python**: 3.13 이상 (로컬 개발 환경용)
-- **UV**: Python 패키지 매니저 ([설치 가이드](https://github.com/astral-sh/uv))
-- **Docker & Docker-Compose**: 전체 서비스 실행용
-
----
-
-## 🛠️ 설치 및 설정
-
-### 1. 가상환경 구축 및 의존성 설치
-
-`uv`를 사용하여 프로젝트에 필요한 패키지를 설치합니다.
-
-```bash
-# 의존성 설치 (가상환경 자동 생성)
-uv sync
-
-# 특정 그룹의 의존성만 설치하려는 경우
-uv sync --group app  # API 서버용
-uv sync --group ai   # AI 워커용
-```
-
-### 2. 환경 변수 설정
-
-`envs/` 디렉토리에 있는 예시 파일을 복사하여 `.env` 파일을 생성합니다.
-- 로컬용 
-    ```bash
-    cp envs/example.local.env envs/.local.env
-    ```
-- 배포용 
-    ```bash
-    cp envs/example.prod.env envs/.prod.env
-    ```
-
-생성된 `env` 파일 내의 환경변수들은 프로젝트 상황에 맞게 수정하세요.
+| 영역 | 상태 |
+|---|---|
+| API | 인증, 사용자, 문서, 안내(guide), 챗, 검토(review), 개인정보, 확인(verify) 라우터 8개 |
+| 서비스 로직 | 문서 읽기·구조화, 개인정보 가리기, 약·성분 매칭, 중복·상호작용 확인, 안내·복약 일정·챗 생성, 삭제·파기 등 30여 개 모듈 |
+| DB | 서비스 테이블 24개 + 기본 테이블 3개, 패치 23개. 새 DB에서 처음부터 만들어 오류 없는 것 확인 |
+| 테스트 | 테스트 파일 28개 |
+| 근거 데이터 | 의약품 허가 정보 등 참조 테이블 보유. 질병청 건강정보(요청 콘텐츠 627건) 수집은 12/10부터 `[진행 중]`, `kb_documents`·`kb_chunks`는 아직 비어 있음 |
+| 운영 서버 | 12/9 생성. 키 전용 접속, 방화벽 정리, Docker 설치까지 완료. 도메인 연결 확인과 HTTPS는 12/10 |
 
 ---
 
-## 🏃 실행 방법
+## 🔒 개인정보·보안
 
-### 1. 로컬 및 개발 환경
-
-#### Docker Compose로 전체 스택 실행
-
-모든 서비스(API, Worker, DB, Redis, Nginx)를 한 번에 실행합니다.
-
-```bash
-docker-compose up -d --build
-```
-
-실행 후 다음 주소로 접속 가능합니다:
-- **API 서버**: [http://localhost/api/docs](http://localhost/api/docs) (Swagger UI)
-- **Nginx**: 80 포트를 통해 API 서버로 요청을 전달합니다.
-
-#### 로컬에서 개별 실행 (개발용)
-
-**FastAPI 서버 실행:**
-```bash
-uv run uvicorn app.main:app --reload
-# or
-docker compose up -d --build app
-```
-
-**AI Worker 실행:**
-```bash
-uv run python -m ai_worker.main
-# or
-docker compose up -d --build ai_worker
-```
-
-### 2. EC2 배포 환경 (Production)
-
-제공된 쉘 스크립트를 사용하여 AWS EC2 환경에 이미지를 빌드, 푸시 및 배포할 수 있습니다.
-
-#### 사전 준비
-- EC2 인스턴스 (Ubuntu 권장)
-- SSH 키 페어 (`~/.ssh/` 경로에 위치)
-- 도커 허브(Docker Hub) 계정 및 Personal Access Token
-- 배포용 환경 변수 설정 (`envs/.prod.env`)
-- 도메인 구매 (Gabia, GoDaddy, AWS Route53 등)
-
-#### 자동 배포 스크립트 실행
-`scripts/deployment.sh`는 도커 이미지 빌드, 레포지토리 푸시, EC2 접속 및 컨테이너 실행 과정을 자동화합니다.
-
-```bash
-chmod +x scripts/deployment.sh
-./scripts/deployment.sh
-```
-스크립트 실행 시 다음 정보를 입력해야 합니다:
-1. 도커 허브 계정 정보 (Username, PAT)
-2. 이미지를 업로드할 레포지토리 이름
-3. 배포할 서비스 선택 (FastAPI, AI-Worker) 및 버전(Tag)
-4. SSH 키 파일명 및 EC2 IP 주소
-5. https 사용여부
-   - 5-1. https인 경우 도메인 추가 입력  
-
-#### SSL(HTTPS) 설정 (Certbot)
-도메인을 연결하고 HTTPS를 적용하려면 `scripts/certbot.sh`를 사용합니다.
-
-```bash
-chmod +x scripts/certbot.sh
-./scripts/certbot.sh
-```
-1. 도메인 주소 및 이메일 입력
-2. SSH 키 파일명 및 EC2 IP 주소 입력
-3. Let's Encrypt를 통한 인증서 발급 및 Nginx 설정 자동 갱신 적용
+- 처리 근거표와 개인정보 처리방침 초안(17개 장), 공개 전 체크리스트로 관리(`docs/`)
+- 접속기록: 운영자 DB 접속 2년, 웹 접근 로그 3개월(쿼리스트링 제외)
+- 삭제 기록은 파일 경로 없이 건수만 보관(3년), 2년 미이용 시 사전 안내 후 삭제(구현 기한 2028-06)
+- 문서 처리는 Anthropic에 위탁하며, 서면 답변(12/15)을 받기 전에는 일반 이용자에게 공개하지 않고 초대한 시연 계정만 사용
+- 서버는 SSH 키로만 접속하고, 공개 포트는 80·443만 사용
 
 ---
 
-## 🧪 테스트 및 품질 관리
+## 📅 일정
 
-제공된 스크립트를 사용하여 코드의 품질을 검증할 수 있습니다.
-
-```bash
-# 테스트 실행
-./scripts/ci/run_test.sh
-
-# 코드 포맷팅 확인 (Ruff)
-./scripts/ci/code_fommatting.sh
-
-# 정적 타입 검사 (Mypy)
-./scripts/ci/check_mypy.sh
-```
+| 날짜 | 내용 |
+|---|---|
+| 12/10~12/12 | 서버 구성과 연결(도메인, HTTPS, DB 옮기기, 질병청 자료 수집) |
+| 12/14~12/18 | v1.0 배포 |
+| 12/15 | Anthropic 서면 답변 기한, 새 환경 전체 재현 시험 |
+| 12/21~12/22 | QA |
+| 12/23~12/24 | 발표 |
 
 ---
 
-## 📝 개발 가이드
+## 🚀 로컬 실행
 
-- **API 추가**: `app/apis/v1/` 아래에 새로운 라우터 파일을 생성하고 `app/apis/v1/__init__.py`에 등록하세요.
-- **DB 모델 추가**: `app/models/`에 Tortoise 모델을 정의하고 `app/db/databases.py`의 `MODELS` 리스트에 추가하세요.
-- **AI 로직 추가**: `ai_worker/tasks/`에 새로운 처리 로직을 작성하고 `ai_worker/main.py`에서 호출하도록 구성하세요.
+```bash
+uv sync --group app --group dev      # 의존성 설치 (Python 3.13 이상)
+cp envs/example.local.env .env       # 값은 직접 채우기
+docker compose up -d postgres redis  # DB·Redis 실행
+uv run uvicorn app.main:app --reload # 앱 실행
+```
 
-## 화면 설계 (와이어프레임)
-
-| ① 문서 올리기 | ② 추출 결과 확인 | ③ 주의 분석·안내서 | ④ 복약 시간표 | ⑤ 복약 상담 |
-|---|---|---|---|---|
-| ![문서 올리기](docs/images/wireframe_01_upload.png) | ![추출 결과 확인](docs/images/wireframe_02_review.png) | ![주의 분석·안내서](docs/images/wireframe_03_guide.png) | ![복약 시간표](docs/images/wireframe_04_schedule.png) | ![복약 상담](docs/images/wireframe_05_chat.png) |
-
-- 상세 명세: [docs/wireframe_5screens_초안.md](docs/wireframe_5screens_초안.md)
-- 화면 흐름: ① 문서 올리기 → ② 추출 결과 확인 → ③ 주의 분석·안내서 → ④ 복약 시간표 → ⑤ 복약 상담
+`[확인 필요: DB 만드는 순서(기본 테이블 → schema.sql → 패치)는 새 환경 재현 시험 때 최종 확인]`

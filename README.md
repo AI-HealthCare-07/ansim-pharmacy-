@@ -16,7 +16,7 @@
 | OCR·문서 처리 | RapidOCR + ONNX Runtime, PyMuPDF(PDF), pillow-heif(HEIC 사진) |
 | 검색·임베딩 | pgvector, sentence-transformers `[확인 필요: 실제 사용 범위]` |
 | Database | PostgreSQL 16(pgvector), Redis |
-| Infra / 배포 | Docker Compose, Nginx, 네이버 클라우드 서버(VPC, Ubuntu 24.04), 도메인 `ansimbogyak.com` |
+| Infra / 배포 | Docker Compose, Nginx, 네이버 클라우드 서버(VPC, Ubuntu 24.04), 도메인 `ansimyakjigi.com` |
 | 패키지 관리 | uv |
 | 코드 품질 | Ruff, Mypy, Pytest |
 | 협업 도구 | GitHub (develop 기준 PR) |

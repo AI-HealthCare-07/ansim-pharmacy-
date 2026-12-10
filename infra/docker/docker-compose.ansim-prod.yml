@@ -1,4 +1,4 @@
-# 안심약국 운영 서버용 compose (초안, 2026-12-08). 서버 업체 확정 후 서버에서 첫 기동 시험이 필요하다(34번).
+# 안심약지기 - 복약이 운영 서버용 compose (초안, 2026-12-08). 서버 업체 확정 후 서버에서 첫 기동 시험이 필요하다(34번).
 # 개발용 docker-compose.yml 과 다른 점
 #  - redis, ai-worker 제외: 앱이 redis를 쓰지 않고, ai_worker 는 빈 껍데기(main.py 0바이트, CMD echo)다.
 #  - 바깥에 열리는 포트는 nginx 80/443 뿐이다. postgres 5432, fastapi 8000 은 열지 않는다.

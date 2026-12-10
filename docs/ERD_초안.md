@@ -1,4 +1,4 @@
-# 안심약국 ERD
+# 안심약지기 - 복약이 ERD
 
 > 기준: `infra/db/schema.sql` (PostgreSQL 16 + pgvector + pg_trgm)
 > 261125 수정: 기획 검토 결정 반영 (그림의 컬럼 추가 + 5장 변경 사항). 근거 `docs/review/decision_log_261125.md`

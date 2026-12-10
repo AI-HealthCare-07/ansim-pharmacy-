@@ -1,4 +1,4 @@
-# 안심약국 API 명세서
+# 안심약지기 - 복약이 API 명세서
 
 > 기준: 요구사항 정의서(261125), `infra/db/schema.sql`, `docs/ERD_초안.md`, `docs/wireframe_5screens_초안.md`, `docs/privacy_policy_draft.md`, `docs/review/decision_log_261125.md`
 > 261125 수정: 기획 검토 결정(D-01~D-24, F·S·W·PR·P 항목) 반영. 바뀐 엔드포인트는 **8장 변경 사항**이 각 절보다 우선합니다.
@@ -600,7 +600,7 @@
                 "ask_professional": [ {"text": "와파린과 쎄레브렉스를 함께 먹어도 되는지 확인해 주세요.", "refs": [4]} ] },
   "citations": [ { "ref_no": 1, "source_kind": "MEDICINE_TEXT", "source_title": "식약처 의약품 제품 허가정보 – 와파린정2밀리그램",
                    "quoted_text": "…", "base_date": "2026-11-20", "source_url": null } ],
-  "export_label": "[안심약국 · AI 작성] 이 내용은 생성형 AI가 공식 자료를 바탕으로 작성한 참고 정보입니다.",
+  "export_label": "[안심약지기 · AI 작성] 이 내용은 생성형 AI가 공식 자료를 바탕으로 작성한 참고 정보입니다.",
   "feedback": { "my_rating": null }, "is_stale": false }
 ```
 
@@ -780,7 +780,7 @@
 { "message_id": 510, "ai_generated": true,
   "visit_questions": [ "다른 병원에서 받은 혈압약도 먹고 있는데 지금 약과 함께 먹어도 괜찮은지 확인해 주세요.",
                        "와파린을 먹는 동안 피해야 할 약이나 음식이 있는지 알려 주세요." ],
-  "export_label": "[안심약국 · AI 작성] 이 내용은 생성형 AI가 공식 자료를 바탕으로 작성한 참고 정보입니다.",
+  "export_label": "[안심약지기 · AI 작성] 이 내용은 생성형 AI가 공식 자료를 바탕으로 작성한 참고 정보입니다.",
   "disclaimer": "이 내용은 …" }
 ```
 
@@ -1006,7 +1006,7 @@
 | 4 | ◆ 사전승인 | 승인을 따로 확인할 수 있는 약(`approval_check_drugs`) | 연한 파랑(#E3F2FD) |
 | 5 | ◈ 병명 확인 | 서류 병명과 약 효능 연결(`dx-match`) | 연노랑(#FFF9D6) |
 | — | 참고용(회색) | 해당하지 않는 항목(남성 회원의 임부 금기 등) | 회색 |
-| — | 복약 상담 답변 | 챗봇 답변 카드("안심약국 답변", `✔ 새 답변` 배지 8초) | 연한 민트(#F0FBF7) |
+| — | 복약 상담 답변 | 챗봇 답변 카드("안심약지기 답변", `✔ 새 답변` 배지 8초) | 연한 민트(#F0FBF7) |
 
 ### 10-5. 오류 응답
 설계 0-3의 코드를 따릅니다. 챗봇은 대화방·문서를 못 찾으면 404 `NOT_FOUND`를 돌려줍니다.

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>안심약국 · 약 확인</title>
+<title>안심약지기 - 복약이 · 약 확인</title>
 <style>
 :root{--bg:#FDFBF7;--mint:#D2F2E8;--ink:#2C3E50;--main:#55C1B8;--mainink:#1F2D2B;--warn:#FF8A65;--line:#e4e0d8;--mqbg:#FFF6D6;--mqin:#FFFFFF;--mqedge:#F2D98A;--mqline:#F0B23C}
 @media(prefers-color-scheme:dark){.card.ans{background:#16302a;border-color:#3f8a76}:root{--bg:#1c2428;--mint:#24433c;--ink:#e8eef0;--line:#3a464b;--mqbg:#3d3720;--mqin:#2b3438;--mqedge:#8a7433;--mqline:#d9a441}}
@@ -661,18 +661,18 @@ async function openSchedule(){try{
     const pad=n=>String(n).padStart(2,"0"),today=new Date();today.setHours(0,0,0,0);
     const sd=t.start_date?new Date(t.start_date+"T00:00:00"):today,base=sd<today?today:sd;  // 처방일이 지났으면 오늘부터(지난 날짜의 알림은 울리지 않는다)
     const shifted=sd<today;
-    const last=t.rows.length?t.rows[t.rows.length-1]:null;const out=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//안심약국//복약 시각//KO","CALSCALE:GREGORIAN"];
+    const last=t.rows.length?t.rows[t.rows.length-1]:null;const out=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//안심약지기//복약 시각//KO","CALSCALE:GREGORIAN"];
     const stamp=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z";let k=0;
     t.rows.forEach(w=>t.columns.forEach(c=>{if(!c.example_time||!w.cells[c.key].length)return;
       const tv=(saved[c.key]||c.example_time).split(":");const d=new Date(base);d.setDate(d.getDate()+w.day_from-1);
       const ds=`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${tv[0]}${tv[1]}00`;
       out.push("BEGIN:VEVENT",`UID:ansim-${DOC}-${k++}@ansim`,`DTSTAMP:${stamp}`,`DTSTART;TZID=Asia/Seoul:${ds}`,`DURATION:PT10M`,
-        `RRULE:FREQ=DAILY;COUNT=${w.day_to-w.day_from+1}`,`SUMMARY:${RMSG}`,`DESCRIPTION:${risk?"함께 먹으면 안 되거나 겹치는 약이 있어요. 먹기 전에 약사·병원에 먼저 확인하세요.":dxr?"병명과 관련된 주의 문구가 있는 약이 있어요. 복약지도를 받고 드세요.":"안심약국 복약 시간표를 확인하세요. 정확한 복용은 처방 안내를 따르세요."}`,
+        `RRULE:FREQ=DAILY;COUNT=${w.day_to-w.day_from+1}`,`SUMMARY:${RMSG}`,`DESCRIPTION:${risk?"함께 먹으면 안 되거나 겹치는 약이 있어요. 먹기 전에 약사·병원에 먼저 확인하세요.":dxr?"병명과 관련된 주의 문구가 있는 약이 있어요. 복약지도를 받고 드세요.":"안심약지기 복약 시간표를 확인하세요. 정확한 복용은 처방 안내를 따르세요."}`,
         "BEGIN:VALARM","ACTION:DISPLAY",`DESCRIPTION:${RMSG}`,"TRIGGER:PT0M","END:VALARM","END:VEVENT")}));
     out.push("END:VCALENDAR");const b=new Blob([out.join("\r\n")],{type:"text/calendar"});const a=document.createElement("a");
-    a.href=URL.createObjectURL(b);a.download="안심약국_복약알림.ics";a.click();
+    a.href=URL.createObjectURL(b);a.download="안심약지기_복약알림.ics";a.click();
     if(shifted&&$("#ntMsg"))$("#ntMsg").textContent="처방일이 지나서 오늘부터 알림을 만들었어요. 파일을 열어 캘린더에 추가하세요."};
-  const ntShow=m=>{try{new Notification("안심약국",{body:m})}catch(e){}$("#ntMsg").textContent=m};
+  const ntShow=m=>{try{new Notification("안심약지기",{body:m})}catch(e){}$("#ntMsg").textContent=m};
   const ntAsk=async()=>{if(!("Notification" in window)){$("#ntMsg").textContent="이 브라우저는 화면 알림을 지원하지 않아요. 알림 파일(.ics)을 써 주세요.";return false}
     if(Notification.permission!=="granted")await Notification.requestPermission();
     if(Notification.permission!=="granted"){$("#ntMsg").textContent="알림이 허용되지 않았어요. 브라우저 설정에서 허용해 주세요.";return false}return true};
@@ -754,7 +754,7 @@ async function openChat(){try{
     const nextCodes=[...a.follow_up_presets,...gen.map(g=>g.preset_code)].filter((x,i,arr)=>Q[x]&&!asked.has(x)&&arr.indexOf(x)===i).slice(0,3);
     const fu=`<div class="fu"><div class="note">이어서 물어보기</div>${chips(nextCodes.map(x=>({preset_code:x,question_text:Q[x]})))} ${chips([{preset_code:"__FREE__",question_text:"직접 입력하기"},{preset_code:"__END__",question_text:"더 이상 물어볼 게 없어요"}],"")}</div>`;
     return `<div class="card" style="text-align:right"><b>${esc(r.question_text)}</b></div>
-      <div class="card ${refusal?"warn":a.answer_status==="ANSWERED"?"ans":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약국 답변"}${(!refusal&&a.answer_status==="ANSWERED")?` <span class="newb">✔ 새 답변</span>`:""}${a.ai_generated?` <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 근거에서 확인하세요.">[AI 작성]</span>`:""}</h2>${body}${cites}${vq}${mq}${fu}
+      <div class="card ${refusal?"warn":a.answer_status==="ANSWERED"?"ans":""}"><h2>${refusal?"안전 안내":a.answer_status==="NO_EVIDENCE"?"확인할 수 없어요":"안심약지기 답변"}${(!refusal&&a.answer_status==="ANSWERED")?` <span class="newb">✔ 새 답변</span>`:""}${a.ai_generated?` <span class="note" title="AI 작성 – 공식 자료를 근거로 AI가 쉬운 말로 옮겼어요. 원문은 근거에서 확인하세요.">[AI 작성]</span>`:""}</h2>${body}${cites}${vq}${mq}${fu}
       ${a.skipped_note?`<div class="note">⚠ ${esc(a.skipped_note)}</div>`:""}<div class="note">${esc(a.disclaimer)}</div></div>`};
   const showSum=r=>{if(!r.summary)return;$("#sumBox").innerHTML=`<div class="card"><h2>이전 대화 요약</h2>${esc(r.summary).split("\n").map(l=>`<div class="sent">${l}</div>`).join("")}<div class="note">대화가 길어져서 간추렸어요. 답의 내용은 위 대화에서 확인하세요.</div></div>`};
   const ask=async code=>{asked.add(code);try{const r=await j(API+`/chat/sessions/${c.session_id}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({preset_code:code,extra_item_seqs:EXTRA.map(x=>x.item_seq)})});
@@ -768,7 +768,7 @@ async function openChat(){try{
   const endChat=()=>{thread.querySelectorAll(".fu").forEach(x=>x.remove());const d=document.createElement("div");
     d.innerHTML=`<div class="card"><h2>상담을 마쳤어요</h2><div class="sent">더 궁금한 점이 생기면 위의 '자주 묻는 질문'이나 '직접 물어보기'에서 언제든 물어볼 수 있어요.</div><div class="sent">약을 끊거나 양을 바꾸는 일은 꼭 의사·약사와 먼저 상의하세요.</div></div>`;thread.append(d);d.scrollIntoView({behavior:"smooth",block:"start"})};
   const wire=root=>{root.querySelectorAll(".chip").forEach(b=>b.onclick=()=>b.dataset.c==="__FREE__"?freeFocus():b.dataset.c==="__END__"?endChat():ask(b.dataset.c));
-    root.querySelectorAll(".cp").forEach(b=>b.onclick=async()=>{const box=b.parentElement;const t="[안심약국 정리 · 참고용]\n"+[...box.querySelectorAll(".sent")].map(x=>x.textContent).join("\n");
+    root.querySelectorAll(".cp").forEach(b=>b.onclick=async()=>{const box=b.parentElement;const t="[안심약지기 정리 · 참고용]\n"+[...box.querySelectorAll(".sent")].map(x=>x.textContent).join("\n");
       try{await navigator.clipboard.writeText(t);b.textContent="복사했어요"}catch(e){b.textContent="복사할 수 없어요"}})};
   wire($("#chat"));showMyQs();$("#sendQ").onclick=sendFree;$("#freeQ").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)sendFree()};
   {const xq=$("#chExtraQ");xq.onchange=()=>{if(xq.dataset.nf&&xq.dataset.nf===xq.value.trim())addNF(xq.dataset.nf)};let t;xq.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{

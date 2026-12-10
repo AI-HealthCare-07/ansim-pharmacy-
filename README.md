@@ -1,4 +1,4 @@
-# 안심약국 (마이 복약 큐레이터)
+# 안심약지기 - 복약이
 
 처방전·약봉투·진료 기록을 읽어 공공기관 의약품 근거를 바탕으로 맞춤형 복약·생활 안내를 해 주는 웹 서비스입니다. (AI 헬스케어 7기 파이널 프로젝트)
 
@@ -16,7 +16,7 @@
 | OCR·문서 처리 | RapidOCR + ONNX Runtime, PyMuPDF(PDF), pillow-heif(HEIC 사진) |
 | 검색·임베딩 | pgvector, sentence-transformers `[확인 필요: 실제 사용 범위]` |
 | Database | PostgreSQL 16(pgvector), Redis |
-| Infra / 배포 | Docker Compose, Nginx, 네이버 클라우드 서버(VPC, Ubuntu 24.04), 도메인 `ansimbogyak.com` |
+| Infra / 배포 | Docker Compose, Nginx, 네이버 클라우드 서버(VPC, Ubuntu 24.04), 도메인 `ansimyakjigi.com` |
 | 패키지 관리 | uv |
 | 코드 품질 | Ruff, Mypy, Pytest |
 | 협업 도구 | GitHub (develop 기준 PR) |
@@ -57,7 +57,7 @@
 | 서비스 로직 | 문서 읽기·구조화, 개인정보 가리기, 약·성분 매칭, 중복·상호작용 확인, 안내·복약 일정·챗 생성, 삭제·파기 등 30여 개 모듈 |
 | DB | 서비스 테이블 24개 + 기본 테이블 3개, 패치 23개. 새 DB에서 처음부터 만들어 오류 없는 것 확인 |
 | 테스트 | 테스트 파일 28개 |
-| 근거 데이터 | 의약품 허가 정보 등 참조 테이블 보유. 질병청 건강정보(요청 콘텐츠 627건) 수집은 12/10부터 `[진행 중]`, `kb_documents`·`kb_chunks`는 아직 비어 있음 |
+| 근거 데이터 | 의약품 허가 정보 등 참조 테이블 보유. 질병청 건강정보(요청 콘텐츠 672건) 수집은 12/10부터 `[진행 중]`, `kb_documents`·`kb_chunks`는 아직 비어 있음 |
 | 운영 서버 | 12/9 생성. 키 전용 접속, 방화벽 정리, Docker 설치까지 완료. 도메인 연결 확인과 HTTPS는 12/10 |
 
 ---

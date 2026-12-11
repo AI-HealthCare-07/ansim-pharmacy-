@@ -12,6 +12,8 @@ def test_answer_rules():
     assert g.after_answer("PENDING", "LIKELY", True) == "CONFIRMED_SELF"
     assert g.after_answer("PENDING", "UNKNOWN", False) == "BLOCKED"
     assert g.after_answer("PENDING", "DIFFERENT", True) == "BLOCKED"
+    assert g.after_answer("PENDING", "UNKNOWN", True) == "BLOCKED"  # 본인 답변만으로는 통과시키지 않는다
+    assert g.after_answer("PENDING", "SAME", True) == "CONFIRMED_SELF"
     assert g.after_answer("BLOCKED", "UNKNOWN", True) == "BLOCKED"
     assert g.after_answer("CONFIRMED_AUTO", "SAME", True) == "CONFIRMED_AUTO"
 
